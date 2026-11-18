@@ -10,6 +10,7 @@ export function TestCells({ test, chosen, onChoose, depth = 0 }: { test: Row; ch
   return <>
     <span className="row-lead" onClick={(event) => event.stopPropagation()}>
       <i className="row-kind test" title="Тест" aria-hidden="true">🧪</i>
+      <i className="row-slot" aria-hidden="true" />
       <input type="checkbox" aria-label={`Вибрати ${test.title}`} checked={chosen} onChange={onChoose} />
     </span>
     <span><StatusBadge status={test.status} /></span>
@@ -142,7 +143,13 @@ export function TestTree({ groups, rows, selectedId, chosen, setChosen, ordered,
           onDragStart={(event) => startDrag(event, { kind: "group", id: group.id })} onDragEnd={endDrag}
           onClick={() => editing !== group.id && onToggle(group.id)}>
           <span className="row-lead" onClick={(event) => event.stopPropagation()}>
-            <i className="row-kind group" title="Група тестів" aria-hidden="true">{open ? "📂" : "📁"}</i>
+            {/* env_ai_dev#39: папка - кнопка (відкрита/закрита), поруч - згорнути/розгорнути весь рівень */}
+            <button type="button" className="row-kind group tree-folder" title={open ? "Згорнути групу" : "Розгорнути групу"}
+              aria-label={open ? `Згорнути групу ${group.title}` : `Розгорнути групу ${group.title}`} aria-expanded={open}
+              onClick={() => editing !== group.id && onToggle(group.id)}>{open ? "📂" : "📁"}</button>
+            <button type="button" className="tree-toggle tree-level row-slot" title={levelOpen ? "Згорнути всі групи цього рівня" : "Розгорнути всі групи цього рівня"}
+              aria-label={levelOpen ? `Згорнути всі групи рівня ${group.title}` : `Розгорнути всі групи рівня ${group.title}`}
+              onClick={() => onToggleLevel(group.id)}>{levelOpen ? "⊟" : "⊞"}</button>
             <input type="checkbox" aria-label={`Вибрати всі тести групи ${group.title}`} checked={all} disabled={!tests.length}
               ref={(input) => { if (input) input.indeterminate = some; }}
               onChange={() => setChosen((current) => all ? current.filter((id) => !tests.includes(id)) : [...new Set([...current, ...tests])])} />
@@ -159,11 +166,6 @@ export function TestTree({ groups, rows, selectedId, chosen, setChosen, ordered,
                   setEditing(null);
                 })} />
               : <>
-                <button type="button" className="tree-toggle" aria-label={open ? `Згорнути групу ${group.title}` : `Розгорнути групу ${group.title}`}
-                  onClick={(event) => { event.stopPropagation(); onToggle(group.id); }}>{open ? "▾" : "▸"}</button>
-                <button type="button" className="tree-toggle tree-level" title={levelOpen ? "Згорнути всі групи цього рівня" : "Розгорнути всі групи цього рівня"}
-                  aria-label={levelOpen ? `Згорнути всі групи рівня ${group.title}` : `Розгорнути всі групи рівня ${group.title}`}
-                  onClick={(event) => { event.stopPropagation(); onToggleLevel(group.id); }}>{levelOpen ? "⊟" : "⊞"}</button>
                 <b>{group.title}</b>
                 <small>{totals.tests} тест(ів)</small>
                 <span className="tree-actions" onClick={(event) => event.stopPropagation()}>
