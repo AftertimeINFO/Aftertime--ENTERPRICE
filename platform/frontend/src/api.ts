@@ -50,6 +50,9 @@ export const api = {
   workflowReportResults: (versionId: string, limit = 10) => request<Row[]>(`/lab/workflows/${versionId}/report-results?limit=${limit}`),
   e2eFrameUrl: (id: string) => `${API}/lab/e2e-frames/${encodeURIComponent(id)}`,
   stopE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/stop`, json("POST")),
+  // env_ai_dev#35: the test going on finishes, the next one waits until the run is resumed
+  pauseE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/pause`, json("POST")),
+  resumeE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/resume`, json("POST")),
   reportLaunches: () => request<Row[]>("/lab/reports/launches"),
   reportOverview: (launchId?: string, includeArchived = false) => request<Row>(`/lab/reports/overview?${new URLSearchParams({ ...(launchId ? { launch_id: launchId } : {}), ...(includeArchived ? { include_archived: "true" } : {}) })}`),
   reportResults: (filters: Row) => request<Row[]>(`/lab/reports/results?${new URLSearchParams(Object.entries(filters).filter(([, value]) => value) as [string, string][])}`),
@@ -61,6 +64,27 @@ export const api = {
   installPack: (id: string) => request<Row>(`/lab/packs/${encodeURIComponent(id)}/install`, json("POST")),
   tests: (includeRetired = false) => request<Row[]>(`/lab/tests${includeRetired ? "?include_retired=true" : ""}`),
   test: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}`),
+  // env_ai_dev#32: delete a test from the suite (soft: history kept, restorable)
+  deleteLabTest: (id: string, reason: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}`, json("DELETE", { reason })),
+  restoreLabTest: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/restore`, json("POST")),
+  // env_ai_dev#36: tree of test groups, tests made by hand
+  testGroups: () => request<Row[]>("/lab/test-groups"),
+  createTestGroup: (title: string, parent_id: string | null) => request<Row>("/lab/test-groups", json("POST", { title, parent_id })),
+  updateTestGroup: (id: string, body: Row) => request<Row>(`/lab/test-groups/${encodeURIComponent(id)}`, json("PATCH", body)),
+  deleteTestGroup: (id: string) => request<Row>(`/lab/test-groups/${encodeURIComponent(id)}`, json("DELETE")),
+  moveInTestTree: (items: { kind: string; id: string }[], parent_id: string | null, before: { kind: string; id: string } | null = null) =>
+    request<Row>("/lab/test-tree/move", json("POST", { items, parent_id, before })),
+  createLabTest: (body: { title: string; id?: string; group_id: string | null; description?: string }) => request<Row>("/lab/tests", json("POST", body)),
+  updateLabTest: (id: string, body: Row) => request<Row>(`/lab/tests/${encodeURIComponent(id)}`, json("PATCH", body)),
+  // env_ai_dev#28: the Vanessa scenario of a test, kept and versioned in Aftertime
+  // env_ai_dev#34: executed steps of a test run (events of the agent), one entry per scenario line run
+  agents: () => request<Row[]>("/lab/agents"),
+  createAgent: (name: string) => request<Row>("/lab/agents", { method: "POST", body: JSON.stringify({ name }) }),
+  revokeAgent: (id: string) => request<Row>(`/lab/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  runSteps: (id: string) => request<Row>(`/lab/e2e-runs/${encodeURIComponent(id)}/steps`),
+  testScenario: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario`),
+  saveTestScenario: (id: string, body: Row) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario`, json("PUT", body)),
+  importTestScenario: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario/import-stand`, json("POST")),
   resultsSummary: () => request<Row>("/lab/results/summary"),
   // env_ai_dev#29: last tested configuration version and how the suite ended on it
   resultsVersion: (level = 4) => request<Row>(`/lab/results/version?level=${level}`),

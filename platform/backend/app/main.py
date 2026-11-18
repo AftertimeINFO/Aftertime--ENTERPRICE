@@ -3,19 +3,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.api.routes import router
+from app.api.agent import router as agent_router
 from app.api.e2e import router as e2e_router
 from app.api.model_lab import router as model_lab_router
 from app.api.packs import router as packs_router
 from app.api.packs import settings_router
 from app.api.reports import router as reports_router
 from app.api.stand import router as stand_router
+from app.api.test_scenarios import router as test_scenarios_router
 from app.api.tests import router as tests_router
 from app.config import settings
 from app.db import engine
 
 app = FastAPI(
     title="Aftertime Platform API",
-    version="0.4.0-rc.6",
+    version="1.0.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(
@@ -32,7 +34,9 @@ app.include_router(reports_router)
 app.include_router(packs_router)
 app.include_router(settings_router)
 app.include_router(tests_router)
+app.include_router(test_scenarios_router)
 app.include_router(stand_router)
+app.include_router(agent_router)
 
 
 @app.get("/health")

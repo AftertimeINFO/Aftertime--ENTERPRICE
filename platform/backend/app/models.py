@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, false as sa_false, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -477,6 +477,9 @@ class LabE2eRun(Base):
     folder: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
     stop_requested: Mapped[bool] = mapped_column(Boolean, default=False)
+    # env_ai_dev#35: the next test waits until the run is resumed (the one going on finishes); ``gate`` - where it waits
+    pause_requested: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    gate: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -519,6 +522,52 @@ class LabTest(Base):
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # env_ai_dev#32: a test deleted from its card stays inactive whatever the stand catalog says; restorable, history kept
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_reason: Mapped[str | None] = mapped_column(Text)
+    # ski_hire/DEV/e2e#12: a Playwright test has no .feature; its scenario (steps and code of the spec) comes from the bridge
+    script: Mapped[dict | None] = mapped_column(JSONB)
+    # env_ai_dev#36: place in the tree of groups (none - the root) and order inside its group
+    group_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # created by hand in Aftertime: the stand catalog does not retire it
+    manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    description: Mapped[str | None] = mapped_column(Text)
+
+
+class LabTestGroup(Base):
+    """A group of tests (env_ai_dev#36): a node of a tree of any depth; only an Aftertime view, stand suites stay as they are."""
+
+    __tablename__ = "lab_test_groups"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    parent_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    title: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LabTestScenario(Base):
+    """One version of the Vanessa scenario of a test (env_ai_dev#28): Aftertime is its source, the stand gets a .feature.
+
+    Every save is a new version; the newest one is the scenario. ``source``: "stand" (imported from the stand's
+    .feature) or "aftertime" (edited here).
+    """
+
+    __tablename__ = "lab_test_scenarios"
+    __table_args__ = (UniqueConstraint("test_id", "version", name="uq_lab_test_scenarios_version"),)
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    test_id: Mapped[str] = mapped_column(String(200), index=True)
+    version: Mapped[int] = mapped_column(Integer)
+    feature: Mapped[str] = mapped_column(Text)
+    header: Mapped[list] = mapped_column(JSONB, default=list)
+    scenario: Mapped[str] = mapped_column(Text)
+    blocks: Mapped[list] = mapped_column(JSONB, default=list)
+    trailing_newline: Mapped[bool] = mapped_column(Boolean, default=True)
+    digest: Mapped[str] = mapped_column(String(32))
+    source: Mapped[str] = mapped_column(String(20), default="aftertime")
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class CenterSnapshot(Base):
@@ -566,6 +615,46 @@ class LabE2eFrame(Base):
     phase: Mapped[str | None] = mapped_column(String(80))
     stream: Mapped[str] = mapped_column(String(40), default="screen", server_default="screen", index=True)
     size: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class LabStepEvent(Base):
+    """One executed step of a test run as the machine under test reported it (ski_hire/DEV/env_ai_dev#34).
+
+    ``at`` is on the server clock (the agent keeps its clock in step with the server, whatever the clock of the
+    machine under test says); ``line`` is the line of the .feature the stand ran, ``block_index``/``step_index`` the
+    scenario line it was rendered from (scenario ``scenario_version``), ``phase`` the phase of that block.
+    """
+
+    __tablename__ = "lab_step_events"
+    __table_args__ = (UniqueConstraint("run_id", "seq", name="uq_lab_step_events_run_seq"),)
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("lab_e2e_runs.id", ondelete="CASCADE"), index=True)
+    seq: Mapped[int] = mapped_column(Integer)
+    event: Mapped[str] = mapped_column(String(10))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(20))
+    line: Mapped[int | None] = mapped_column(Integer)
+    file: Mapped[str | None] = mapped_column(Text)
+    text: Mapped[str | None] = mapped_column(Text)
+    error: Mapped[str | None] = mapped_column(Text)
+    context: Mapped[bool] = mapped_column(Boolean, default=False)
+    scenario_version: Mapped[int | None] = mapped_column(Integer)
+    block_index: Mapped[int | None] = mapped_column(Integer)
+    step_index: Mapped[int | None] = mapped_column(Integer)
+    phase: Mapped[str | None] = mapped_column(String(80))
+
+
+class LabAgent(Base):
+    """A client that reports test runs to Aftertime (the agent on a machine under test); its writes need its token."""
+
+    __tablename__ = "lab_agents"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    token_hash: Mapped[str] = mapped_column(String(128))
+    machine: Mapped[str | None] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LabStandFileVersion(Base):

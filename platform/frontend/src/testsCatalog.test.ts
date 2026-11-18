@@ -91,6 +91,9 @@ describe("the test suite", () => {
     expect(parseRoute("#/tests/order-issue-case")).toEqual({ section: "tests", id: "order-issue-case", tab: null });
     expect(parseRoute("#/results/matrix")).toEqual({ section: "results", id: null, tab: "matrix" });
     expect(parseRoute("")).toEqual({ section: "", id: null, tab: null });
+    expect(parseRoute("#/tests/list")).toEqual({ section: "tests", id: null, tab: "list" });
+    expect(parseRoute("#/tests/launch")).toEqual({ section: "tests", id: null, tab: "launch" });
+    expect(parseRoute("#/tests/ski-a/launch")).toEqual({ section: "tests", id: "ski-a", tab: "launch" });
     expect(routeHash("tests", "a b")).toBe("#/tests/a%20b");
     expect(routeHash("results", null, "summary")).toBe("#/results/summary");
   });

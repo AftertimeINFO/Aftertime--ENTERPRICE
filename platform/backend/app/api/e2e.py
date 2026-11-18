@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_db
-from app.models import CenterSnapshot, LabE2eFrame, LabE2eRun, LabWorkflowVersion, ReportLaunch, ReportResult
+from app.models import CenterSnapshot, LabE2eFrame, LabE2eRun, LabTest, LabWorkflowVersion, ReportLaunch, ReportResult
 from app.services.recordings import MAIN_STREAM, archive_path, pack, video_path
 from app.services.report_phases import derive_states
 from app.services.stand_prep import parse_prep_line
@@ -53,6 +53,8 @@ def _summary(run: LabE2eRun) -> dict[str, Any]:
         "folder": run.folder,
         "error": run.error,
         "stop_requested": run.stop_requested,
+        "pause_requested": bool(run.pause_requested),  # env_ai_dev#35
+        "gate": run.gate,
         "created_at": run.created_at,
         "claimed_at": run.claimed_at,
         "finished_at": run.finished_at,
@@ -166,6 +168,26 @@ def start_center_run(body: dict[str, Any], db: Session = Depends(get_db)) -> dic
         raise HTTPException(422, "Оберіть набір, групу або кейси")
     _ensure_stand_free(db)
     title = str(body.get("title") or ", ".join(cases or suites))[:200]
+    # env_ai_dev#32: the stand does not run a test deleted in Aftertime - a chosen case is dropped, and a suite (or group)
+    # that holds one runs as the list of its other tests
+    deleted = set(db.scalars(select(LabTest.id).where(LabTest.deleted_at.is_not(None))))
+    if deleted:
+        if cases:
+            kept = [case for case in cases if case not in deleted]
+            if not kept:
+                raise HTTPException(422, "Обрані тести видалено з набору")
+            cases = kept
+        else:
+            snapshot = db.get(CenterSnapshot, "center")
+            catalog = ((snapshot.data if snapshot else {}) or {}).get("catalog") or {}
+            groups = catalog.get("groups") or {}
+            chosen = {suite for item in suites for suite in (groups.get(item) or [item])}
+            members = {suite.get("id"): [case.get("id") for case in suite.get("cases") or [] if case.get("id")]
+                       for suite in catalog.get("suites") or []}
+            if any(case in deleted for suite in chosen for case in members.get(suite, [])):
+                cases = list(dict.fromkeys(case for suite in chosen for case in members.get(suite, []) if case not in deleted))
+                if not cases:
+                    raise HTTPException(422, "Усі тести обраних наборів видалено")
     run = LabE2eRun(
         kind="center",
         binding="",
@@ -316,6 +338,13 @@ def stop_e2e_run(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     if run.status in FINISHED:
         return _summary(run)
     run.stop_requested = True
+    # env_ai_dev#35: a paused run has nothing going on: stopping it ends it for good (no resume)
+    if run.status == "paused":
+        run.status = "stopped"
+        run.pause_requested = False
+        run.finished_at = datetime.now(UTC)
+        db.commit()
+        return _summary(run)
     if run.status == "queued":
         # Nobody has claimed it yet: there is nothing to stop in the control center.
         run.status = "stopped"
@@ -323,6 +352,119 @@ def stop_e2e_run(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
         run.states = [{**item, "state": "not-reached"} for item in run.states]
     db.commit()
     return _summary(run)
+
+
+# env_ai_dev#35 (user, 17.11): a pause cancels the test going on and stops the whole suite (host and VM); resuming
+# runs again from the tests not fully done - the cancelled one first. A run on pause has status "paused": it holds
+# no stand (not in ACTIVE), and ``gate`` keeps what was done and what is left.
+DONE = ("passed", "failed", "error")
+
+
+def _suite_cases(db: Session, suites: list[str]) -> list[str]:
+    """The tests of chosen suites (or groups) in their order, from the control center's catalog."""
+    snapshot = db.get(CenterSnapshot, "center")
+    catalog = ((snapshot.data if snapshot else {}) or {}).get("catalog") or {}
+    groups = catalog.get("groups") or {}
+    chosen = [suite for item in suites for suite in (groups.get(item) or [item])]
+    members = {suite.get("id"): [case.get("id") for case in suite.get("cases") or [] if case.get("id")]
+               for suite in catalog.get("suites") or []}
+    return list(dict.fromkeys(case for suite in chosen for case in members.get(suite, [])))
+
+
+def _pause_plan(db: Session, run: LabE2eRun) -> dict[str, Any]:
+    """What a paused run has done and what is left: tests whose run ended (passed/failed) are done, the rest is left."""
+    target = run.target or {}
+    if run.kind != "center":
+        return {"done": [], "left": [target.get("case") or run.binding], "cancelled": None}
+    planned = list(target.get("cases") or []) or _suite_cases(db, list(target.get("suites") or []))
+    children = list(db.scalars(select(LabE2eRun).where(LabE2eRun.parent_id == run.id).order_by(LabE2eRun.created_at)))
+    done = [child.target.get("case") for child in children if child.status in DONE and (child.target or {}).get("case")]
+    stopped = [child for child in children if child.status == "stopped" and (child.target or {}).get("case") not in done]
+    left = [case for case in planned if case not in done]
+    return {"done": done, "left": left, "planned": len(planned),
+            "cancelled": (stopped[-1].target or {}).get("case") if stopped else None}
+
+
+def settle_pause(db: Session, run: LabE2eRun) -> None:
+    """The bridge reported the end of a run that was asked to pause: it is "paused", not "stopped"."""
+    if not run.pause_requested or run.stop_requested or run.status not in ("stopped", "failed"):
+        return
+    now = datetime.now(UTC)
+    run.status = "paused"
+    run.finished_at = None
+    run.gate = {"paused": True, "since": now.isoformat(), **_pause_plan(db, run)}
+    # the test the pause cut off is cancelled, not failed: it runs again on resume
+    for child in db.scalars(select(LabE2eRun).where(LabE2eRun.parent_id == run.id).where(LabE2eRun.status.in_(("running", "stopped")))):
+        if child.status == "running":
+            child.status, child.finished_at = "stopped", now
+        child.target = {**(child.target or {}), "cancelled": "pause"}
+
+
+@router.post("/e2e-runs/{run_id}/pause")
+def pause_e2e_run(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Cancel the test going on and stop the suite on the stand; the run waits to be resumed."""
+    run = _get_run(db, run_id)
+    if run.status in FINISHED or run.status == "paused":
+        return _summary(run)
+    run.pause_requested = True
+    if run.status == "queued":
+        # nothing runs yet: it simply waits
+        run.status = "paused"
+        run.gate = {"paused": True, "since": datetime.now(UTC).isoformat(), **_pause_plan(db, run)}
+    db.commit()
+    return _summary(run)
+
+
+@router.post("/e2e-runs/{run_id}/resume")
+def resume_e2e_run(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Run again from the tests not fully done (the cancelled one first); the done ones keep their results."""
+    run = _get_run(db, run_id)
+    if run.status != "paused":
+        # a pause asked but not reached yet (the suite is still being stopped) is withdrawn
+        if run.status not in FINISHED and run.pause_requested:
+            run.pause_requested = False
+            db.commit()
+        return _summary(run)
+    _ensure_stand_free(db)
+    plan = _pause_plan(db, run)
+    target = dict(run.target or {})
+    if run.kind == "center":
+        if not plan["left"]:
+            run.status = "failed" if any(child.status != "passed" for child in db.scalars(
+                select(LabE2eRun).where(LabE2eRun.parent_id == run.id).where(LabE2eRun.status.in_(DONE)))) else "passed"
+            run.finished_at, run.pause_requested, run.gate = datetime.now(UTC), False, None
+            db.commit()
+            return _summary(run)
+        target.update({"cases": plan["left"], "suites": [], "resumed": int(target.get("resumed") or 0) + 1,
+                       "done_before": plan["done"]})
+    run.target = target
+    run.status, run.pause_requested, run.stop_requested = "queued", False, False
+    run.claimed_at = run.finished_at = None
+    run.center_job_id, run.queue_ahead, run.gate = None, None, None
+    db.commit()
+    return _summary(run)
+
+
+def run_gate(db: Session, case: str = "") -> dict[str, Any]:
+    """Whether the run on the stand lets its next test begin (env_ai_dev#35): ``{pause, stop, run}``.
+
+    The stand runs one top-level run at a time; a runner (on the VM through the agent, on the host directly) asks
+    before every test. A paused run keeps where it waits in ``gate``, so the UI can say "on pause before X".
+    """
+    run = db.scalar(select(LabE2eRun).where(LabE2eRun.parent_id.is_(None))
+                    .where(LabE2eRun.status.in_(("claimed", "waiting", "running")))
+                    .order_by(LabE2eRun.created_at.desc()).limit(1))
+    if run is None:
+        return {"pause": False, "stop": False, "run": None}
+    # a pause cancels the test going on like a stop does (user, 17.11): the runner and the clients of the VM end now;
+    # the run is resumed later from the tests not fully done
+    return {"pause": bool(run.pause_requested), "stop": bool(run.stop_requested or run.pause_requested), "run": run.id}
+
+
+@router.get("/e2e-gate")
+def e2e_gate(case: str = "", db: Session = Depends(get_db)) -> dict[str, Any]:
+    """The gate for runners on the host itself (run-all.ps1 between suites)."""
+    return run_gate(db, case)
 
 
 @router.post("/e2e-runs/claim", response_model=None)
@@ -442,8 +584,14 @@ def e2e_run_events(run_id: str, body: dict[str, Any], db: Session = Depends(get_
     for event in body.get("events") or []:
         if isinstance(event, dict):
             apply_event(run, event)
+    # env_ai_dev#34: a run with step events takes its phases from them; the bridge's inferred states do not override
+    from app.api.agent import refresh_from_steps
+    refresh_from_steps(db, run)
+    settle_pause(db, run)  # env_ai_dev#35
     db.commit()
-    return {"status": run.status, "stop_requested": run.stop_requested}
+    # return {"status": run.status, "stop_requested": run.stop_requested}
+    # env_ai_dev#35: a pause stops the job on the stand like a stop does; the run then becomes "paused", not "stopped"
+    return {"status": run.status, "stop_requested": bool(run.stop_requested or run.pause_requested)}
 
 
 # Frames of a still screen are identical; keep one per change (per API process).

@@ -67,6 +67,10 @@ class Settings:
     jobs_dir: Path | None = None
     # Prints the stand under test as JSON ({"version": "1.75.0.2", "source": "..."}): kept with every run.
     stand_command: str = ""
+    # Where the stand keeps its Vanessa .feature files (env_ai_dev#28); empty: "features" beside RUN_ROOT.
+    features_dir: Path | None = None
+    # Root of the Playwright tests (case field "spec" is relative to it): their scenario is shown in the test card.
+    specs_dir: Path | None = None
 
     @classmethod
     def load(cls, config_dir: Path) -> "Settings":
@@ -95,6 +99,8 @@ class Settings:
             run_all=Path(values["RUN_ALL"]) if values.get("RUN_ALL") else None,
             jobs_dir=Path(values["JOBS_DIR"]) if values.get("JOBS_DIR") else None,
             stand_command=values.get("STAND_COMMAND", ""),
+            features_dir=Path(values["FEATURES_DIR"]) if values.get("FEATURES_DIR") else None,
+            specs_dir=Path(values["SPECS_DIR"]) if values.get("SPECS_DIR") else None,
         )
 
 

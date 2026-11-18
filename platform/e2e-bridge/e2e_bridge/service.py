@@ -9,6 +9,7 @@ import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from e2e_bridge.center import Center, CenterError
@@ -65,6 +66,16 @@ class Aftertime:
         """A test of the suite run ``run_id`` begins: Aftertime opens a run of its bound process."""
         return self._call("POST", f"/lab/e2e-runs/{run_id}/cases", {"case": case, "binding": binding})
 
+    def scenarios(self) -> list[dict[str, Any]]:
+        """The latest version of every Vanessa scenario kept in Aftertime (env_ai_dev#28)."""
+        return self._call("GET", "/lab/scenarios") or []
+
+    def feature(self, test_id: str) -> str:
+        """The .feature Aftertime generates from the scenario of a test."""
+        request = urllib.request.Request(f"{self.url}/lab/tests/{urllib.parse.quote(test_id)}/feature", method="GET")
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return response.read().decode("utf-8")
+
 
 def _stream_headers(stream: str, title: str) -> dict[str, str]:
     headers = {"X-Stream": stream}
@@ -83,6 +94,7 @@ class AftertimeSink:
         self.echo = echo
         self.buffer: list[dict[str, Any]] = []
         self.stop_requested = False
+        self.reported_at = time.monotonic()
 
     def __call__(self, event: dict[str, Any]) -> None:
         if self.echo:
@@ -95,8 +107,24 @@ class AftertimeSink:
         if not self.buffer:
             return
         events, self.buffer = self.buffer, []
+        self.reported_at = time.monotonic()
         reply = self.aftertime.report(self.run_id, events) or {}
         self.stop_requested = self.stop_requested or bool(reply.get("stop_requested"))
+
+    def poll_stop(self, every: float = 15.0) -> bool:
+        """Whether a stop was asked. env_ai_dev#34: a suite run logs ~2 lines a test, so the reply of a 20-line batch
+        came only after several tests and a stop from the UI was not seen; now Aftertime is asked at least every
+        ``every`` seconds (with the buffered lines, or none)."""
+        if not self.stop_requested and time.monotonic() - self.reported_at >= every:
+            events, self.buffer = self.buffer, []
+            self.reported_at = time.monotonic()
+            try:
+                reply = self.aftertime.report(self.run_id, events) or {}
+            except Exception:  # noqa: BLE001 - Aftertime briefly away: ask again next time, keep nothing lost
+                self.buffer = events + self.buffer
+                return self.stop_requested
+            self.stop_requested = bool(reply.get("stop_requested"))
+        return self.stop_requested
 
 
 def simulate(
@@ -219,6 +247,8 @@ class CaseRuns:
                 self.by_case.setdefault(case, binding)
         self.current: dict[str, Any] | None = None
         self.closing: list[threading.Thread] = []
+        # tests that already ended in this suite run (env_ai_dev#26)
+        self.ended: set[str] = set()
 
     def line(self, line: str) -> None:
         match = CASE_LINE.search(line)
@@ -227,12 +257,18 @@ class CaseRuns:
         if not match:
             return
         state, case, status = match.groups()
+        if state == "start" and self.current and (case == self.current["case"] or case in self.ended):
+            # env_ai_dev#26: a stand that prints its log again (a re-read progress file) repeats old marks while
+            # a test runs; they must not close the running test nor open a run of a test that already ended
+            self.current["sink"]({"type": "log", "line": line})
+            return
         if state == "start":
             self.finish("stopped")  # a test that never said it ended
             self.begin(case)
             if self.current:
                 self.current["sink"]({"type": "log", "line": line})
         elif self.current and self.current["case"] == case:
+            self.ended.add(case)
             self.finish(CASE_OUTCOMES.get(status or "", "failed"))
 
     def begin(self, case: str) -> None:
@@ -321,7 +357,9 @@ def execute(
     if binding is None:
         sink({"type": "error", "message": f"Прив'язку «{run['binding']}» не знайдено в налаштуваннях мосту"})
         return
-    should_stop = lambda: sink.stop_requested  # noqa: E731
+    # should_stop = lambda: sink.stop_requested  # noqa: E731
+    #<old> env_ai_dev#34: ask Aftertime at least every 15 s, not only when a 20-line batch of the log is sent
+    should_stop = lambda: sink.poll_stop() if hasattr(sink, "poll_stop") else sink.stop_requested  # noqa: E731
     started = datetime.now()
     suite = run.get("kind") == "center"
     # A suite run records nothing itself: each of its tests gets its own run and recording (CaseRuns).
@@ -336,15 +374,26 @@ def execute(
             screens.close()
         return
     cases = CaseRuns(sink.aftertime, run["id"], bindings, settings, sink.echo) if suite else None
+    # env_ai_dev#27: a suite run publishes a report after each suite; it is imported then, not after all suites,
+    # so a test's card shows its steps and screenshots minutes after the test instead of hours
+    imported: set[str] = set()
+
+    def on_line(line: str) -> None:
+        if cases:
+            cases.line(line)
+        if SUITE_END.search(line):
+            import_report(settings, binding, run["id"], started, sink, every_launch=True, skip=imported)
+
     outcome = "error"
     report_stand(settings, sink, "start")
+    write_scenarios(sink.aftertime, settings, sink)
     try:
         busy = center.busy()
         job_id = center.run(binding.cases, f"Aftertime · {binding.title}", suites=list(target.get("suites") or []),
                             dry_run=bool(target.get("dryRun")), stop_on_failure=bool(target.get("stopOnFailure")))
         sink({"type": "queued", "job": job_id, "ahead": len(busy["queue"]) + (1 if busy["running"] else 0)})
         result = follow(center, settings, binding, job_id, sink, should_stop=should_stop,
-                        on_line=cases.line if cases else None, on_tick=cases.tick if cases else None)
+                        on_line=on_line if suite else None, on_tick=cases.tick if cases else None)
         outcome = (result or {}).get("status") or "error"
     except CenterError as exc:
         sink({"type": "error", "message": f"Центр E2E недоступний: {exc}"})
@@ -354,7 +403,57 @@ def execute(
         if cases:
             cases.close(outcome)
         report_stand(settings, sink, "end")
-    import_report(settings, binding, run["id"], started, sink, every_launch=run.get("kind") == "center")
+    import_report(settings, binding, run["id"], started, sink, every_launch=run.get("kind") == "center", skip=imported,
+                  quiet=bool(imported))
+
+
+def features_dir(settings: Settings) -> Path | None:
+    """Where the stand keeps its Vanessa features: ``FEATURES_DIR``, else ``features`` beside the run folders."""
+    if settings.features_dir:
+        return settings.features_dir
+    return settings.run_root.parent / "features" if settings.run_root else None
+
+
+def write_scenarios(aftertime: Any, settings: Settings, sink: Callable[[dict], None]) -> int:
+    """Before a run, the stand gets the .feature of every scenario Aftertime keeps (env_ai_dev#28).
+
+    Aftertime is the source of truth: a file whose text differs is overwritten (UTF-8 without BOM, LF, as the stand's
+    features are). A failure is said in the run log; the stand then runs the files it already has.
+    """
+    folder = features_dir(settings)
+    if folder is None or not folder.is_dir():
+        return 0
+    try:
+        items = aftertime.scenarios()
+    except OSError as exc:
+        sink({"type": "log", "line": f"Aftertime: сценарії не отримано ({exc}); стенд запускає наявні .feature"})
+        return 0
+    written = []
+    for item in items:
+        name = str(item.get("feature") or "")
+        # ski_hire/DEV/e2e#11: a feature may sit in a subfolder of the features ("server-check/<case>.feature"),
+        # never outside it
+        parts = name.split("/")
+        if not name or "\\" in name or ":" in name or any(not part or part.startswith(".") for part in parts):
+            continue
+        try:
+            text = aftertime.feature(item["test_id"])
+            path = folder.joinpath(*parts)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file() and path.read_bytes().decode("utf-8-sig") == text:
+                continue
+            path.write_bytes(text.encode("utf-8"))
+            written.append(f"{item['test_id']} v{item.get('version')}")
+        except (OSError, KeyError) as exc:
+            sink({"type": "log", "line": f"Aftertime: сценарій {item.get('test_id')} не записано: {exc}"})
+    if items:
+        sink({"type": "log", "line": f"Aftertime: сценарії Vanessa з Aftertime - {len(items)}; оновлено на стенді: "
+                                     f"{', '.join(written) if written else 'немає (усі актуальні)'}"})
+    return len(written)
+
+
+# The stand's line that a suite of a suite run ended (its report folder is already written): "suite chains: FAILED (72,8 min)"
+SUITE_END = re.compile(r"\bsuite [\w.-]+: (PASSED|FAILED)\b")
 
 
 def import_report(
@@ -364,8 +463,14 @@ def import_report(
     since: datetime,
     sink: Callable[[dict], None],
     every_launch: bool = False,
+    skip: set[str] | None = None,
+    quiet: bool = False,
 ) -> None:
-    """Bring the test reports of a finished run into Aftertime reports."""
+    """Bring the test reports of a run into Aftertime reports.
+
+    ``skip``: report folders already imported during the run (their names are added to it) — each is imported once.
+    ``quiet``: no "not found" line (the reports came in while the suites ran).
+    """
     if not settings.results_root or not settings.results_root.is_dir():
         return
     if every_launch:
@@ -373,14 +478,19 @@ def import_report(
     else:
         folder = newest_launch_for(settings.results_root, binding.cases, since)
         folders = [folder] if folder else []
+    if skip is not None:
+        folders = [folder for folder in folders if folder.name not in skip]
     if not folders:
-        sink({"type": "log", "line": "Aftertime: звіт прогону в результатах не знайдено"})
+        if not quiet:
+            sink({"type": "log", "line": "Aftertime: звіт прогону в результатах не знайдено"})
         return
     uploader = Uploader(settings.aftertime_url)
     for folder in folders:
         try:
             result = uploader.upload(folder, e2e_run_id=run_id)
             sink({"type": "report", "launch": result["launch_id"], "folder": folder.name})
+            if skip is not None:
+                skip.add(folder.name)
         except OSError as exc:
             sink({"type": "log", "line": f"Aftertime: звіт {folder.name} не імпортовано: {exc}"})
 

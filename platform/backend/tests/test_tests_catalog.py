@@ -69,6 +69,36 @@ def test_tests_show_latest_status_trend_and_flakiness(suite):
         assert len(detail["history"]) == 3 and detail["aftertime_runs"] == [] and detail["history"][0]["launch"].endswith("-2")
 
 
+def test_ended_test_of_a_running_suite_shows_before_its_report_and_not_twice_after(suite):
+    """env_ai_dev#25: the table shows a test's outcome as soon as the bridge closes its run."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.models import LabE2eRun
+    from app.services.tests_catalog import results_by_test, with_live_results
+
+    test_id = suite["ids"][0]
+    parent = f"suite-run-{suite['tag']}"
+    began = datetime.now(UTC)
+    with SessionLocal() as db:
+        child = LabE2eRun(id=f"case-run-{suite['tag']}", kind="binding", parent_id=parent, binding="b", status="failed",
+                          target={"case": test_id}, claimed_at=began, finished_at=began + timedelta(seconds=42), error="Упав")
+        db.add(child)
+        db.commit()
+        try:
+            live = with_live_results(db, results_by_test(db, [test_id]), [test_id])[test_id]
+            assert live[0]["live"] is True and live[0]["status"] == "failed" and live[0]["duration_ms"] == 42000
+            assert len(live) == 4  # three reports + the run whose report is not imported yet
+            create_launch({"name": f"tc-{suite['tag']}-live", "e2e_run_id": parent, "results": [
+                {"uuid": str(uuid.uuid4()), "fullName": test_id, "historyId": test_id, "status": "failed",
+                 "start": int(began.timestamp() * 1000), "stop": int(began.timestamp() * 1000) + 42000}]}, db)
+            after = with_live_results(db, results_by_test(db, [test_id]), [test_id])[test_id]
+            assert len(after) == 4 and not any(item.get("live") for item in after)
+        finally:
+            db.query(LabE2eRun).filter(LabE2eRun.id == child.id).delete()
+            db.query(ReportLaunch).filter(ReportLaunch.name == f"tc-{suite['tag']}-live").delete()
+            db.commit()
+
+
 def test_consolidated_summary_and_matrix(suite):
     with SessionLocal() as db:
         sync_catalog(db, suite["catalog"])
@@ -81,3 +111,26 @@ def test_consolidated_summary_and_matrix(suite):
         assert [row["id"] for row in matrix["tests"]] == suite["ids"][:2]
         assert len(matrix["launches"]) == 3
         assert matrix["tests"][0]["cells"][matrix["launches"][-1]["id"]]["status"] == "passed"
+
+
+def test_deleted_test_stays_out_of_the_suite_and_can_be_restored(suite):
+    """env_ai_dev#32: a test deleted from its card keeps out of the suite whatever the stand catalog says."""
+    from app.api.tests import delete_test, restore_test
+
+    with SessionLocal() as db:
+        sync_catalog(db, suite["catalog"])
+        deleted = delete_test(suite["ids"][0], {"reason": "застарів"}, db=db)
+        assert deleted["active"] is False and deleted["deleted_reason"] == "застарів"
+        sync_catalog(db, suite["catalog"])  # the stand still lists it
+        db.expire_all()
+        assert db.get(LabTest, suite["ids"][0]).active is False
+        assert suite["ids"][0] not in [item["id"] for item in list_tests(db=db)]
+        card = get_test(suite["ids"][0], db=db)
+        assert card["deleted_at"] is not None and card["history"]  # results history is kept
+        restore_test(suite["ids"][0], db=db)
+        db.expire_all()
+        row = db.get(LabTest, suite["ids"][0])
+        assert row.deleted_at is None
+        sync_catalog(db, suite["catalog"])
+        db.expire_all()
+        assert db.get(LabTest, suite["ids"][0]).active is True

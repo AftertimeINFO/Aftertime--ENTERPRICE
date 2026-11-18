@@ -79,7 +79,7 @@ def test_center_run_starts_chosen_suites_and_imports_every_new_launch(tmp_path, 
     imported = []
     monkeypatch.setattr("e2e_bridge.service.follow", fake_follow)
     monkeypatch.setattr("e2e_bridge.service.import_report",
-                        lambda settings, binding, run_id, since, sink, every_launch=False: imported.append(every_launch))
+                        lambda settings, binding, run_id, since, sink, every_launch=False, **_: imported.append(every_launch))
     aftertime = FakeAftertime()
     run = {"id": "r4", "binding": "", "kind": "center",
            "target": {"suites": ["chains"], "cases": [], "title": "chains", "dryRun": True, "stopOnFailure": True}}

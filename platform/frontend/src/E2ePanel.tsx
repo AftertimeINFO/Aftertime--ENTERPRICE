@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent } from "rea
 import { api, type Row } from "./api";
 import { streamsOf, type ScreenStream } from "./ScreenWorkspace";
 import { VmScreen } from "./VmScreen";
-import { E2E_MARKERS, elementMarkers, isActive, phaseSummary, runStatusLabel, standLabel } from "./e2eRun";
+import { E2E_MARKERS, elementMarkers, isActive, isPaused, phaseSummary, runStatusLabel, standLabel } from "./e2eRun";
 import { formatOffset, phaseMoments, replayBounds, replayStates, type Bounds } from "./replay";
 import { PrepProgress } from "./PrepProgress";
 
@@ -94,6 +94,16 @@ export function E2ePanel({ workflow, viewer, onError, onOpenReport, onScreen, re
     status: replay.t >= replay.bounds.end ? run.status : "running",
   } : run;
 
+  // env_ai_dev#34: the steps the machine under test reported for this run; the one going on at the shown moment
+  // (replayed or live) is named under the status, so the video, the lit BPMN task and the step agree
+  const [runSteps, setRunSteps] = useState<Row[]>([]);
+  useEffect(() => {
+    if (!run?.id) { setRunSteps([]); return; }
+    api.runSteps(run.id).then((item) => setRunSteps(item.steps || [])).catch(() => setRunSteps([]));
+  }, [run?.id, run?.status, run?.timeline?.length]);
+  const moment = replay ? replay.t : null;
+  const currentStep = runSteps.length ? [...runSteps].reverse().find((step) => moment === null || Date.parse(step.started_at) <= moment) : undefined;
+
   const startReplay = useCallback(async (target: Row) => {
     try {
       const frames = await api.e2eFrames(target.id);
@@ -177,6 +187,11 @@ export function E2ePanel({ workflow, viewer, onError, onOpenReport, onScreen, re
     if (!run) return;
     try { setRun({ ...run, ...(await api.stopE2eRun(run.id)) }); } catch (error) { onError(String(error)); }
   };
+  // env_ai_dev#35: pause between tests of a suite, resume
+  const togglePause = async () => {
+    if (!run) return;
+    try { setRun({ ...run, ...(await (isPaused(run) ? api.resumeE2eRun(run.id) : api.pauseE2eRun(run.id))) }); } catch (error) { onError(String(error)); }
+  };
 
   const activeRun = runs.find(isActive);
   const { panel, frame, beginDrag, followDrag, endDrag, resetFrame } = usePanelFrame();
@@ -191,7 +206,12 @@ export function E2ePanel({ workflow, viewer, onError, onOpenReport, onScreen, re
       {tests.length > 1 && !isActive(run) && <select value={chosenTest?.binding || ""} onChange={(event) => setTestId(event.target.value)}>
         {tests.map((item: Row) => <option key={item.binding} value={item.binding}>{item.title}</option>)}
       </select>}
-      {isActive(run) ? <button onClick={stop} disabled={run?.stop_requested}>{run?.stop_requested ? "Зупиняється…" : "Зупинити"}</button>
+      {isActive(run) || isPaused(run) ? <span className="run-actions">
+          <button onClick={togglePause} disabled={run?.stop_requested || (run?.pause_requested && !isPaused(run)) || (isPaused(run) && !!activeRun)}
+            title={isPaused(run) ? "Продовжити: тест запускається наново" : "Пауза: поточний тест скасовується, прогін зупиняється; продовження - наново"}>
+            {isPaused(run) ? "Продовжити" : run?.pause_requested ? "Ставиться на паузу…" : "Пауза"}</button>
+          <button onClick={stop} disabled={run?.stop_requested}>{run?.stop_requested ? "Зупиняється…" : "Зупинити"}</button>
+        </span>
         : <button onClick={start} disabled={!(tests.length > 1 ? chosenTest?.covered : workflow.test.covered) || !!activeRun}>Запустити тест</button>}
     </header>
     <div className={`e2e-status ${shown?.status || "none"}`}>{replay ? "Відтворення · " : reportView ? "Зі звіту · " : ""}{runStatusLabel(shown)}{shown ? ` · ${phaseSummary(shown)}` : ""}{standLabel(shown) ? ` · ${standLabel(shown)}` : ""}</div>
@@ -212,6 +232,9 @@ export function E2ePanel({ workflow, viewer, onError, onOpenReport, onScreen, re
       <button title="Вийти з відтворення" onClick={() => setReplay(null)}>✕</button>
     </div>}
     {run && !reportView && <PrepProgress run={run} at={replay ? replay.t : null} onSkip={seek} />}
+    {currentStep && !reportView && <div className={`e2e-current-step ${currentStep.status}`} title={currentStep.error || ""}>
+      Крок {runSteps.indexOf(currentStep) + 1}/{runSteps.length}{currentStep.phase ? ` · ${currentStep.phase}` : ""}: <code>{String(currentStep.text || "").trim()}</code>
+    </div>}
     {!!shown?.states?.length && <ol className="e2e-phases">
       {shown.states.map((item: Row) => <li key={item.phase} className={`e2e-${item.state}`} title={item.detail || item.evidence || (replay ? "Перейти до цієї фази" : "Показати екран VM у цій фазі")} onClick={() => replay ? jumpToPhase(item.phase) : setFocusPhase(item.phase)}>
         {item.phase}{item.inferred && item.state === "passed" ? " ·" : ""}

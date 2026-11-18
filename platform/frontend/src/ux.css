@@ -120,12 +120,44 @@
 .test-card h3 { margin: 0 0 2px; font-size: 16px; }
 .test-card header small { color: var(--ux-muted); }
 .test-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* env_ai_dev#32: deleting a test from its card */
+.test-deleted { margin: 0; padding: 8px 10px; border: 1px solid #ff786d66; border-radius: 6px; color: var(--ux-muted); }
+.test-delete-confirm { display: grid; gap: 8px; padding: 10px; border: 1px solid #ff786d66; border-radius: 6px; }
+.test-delete-confirm p { margin: 0; }
+.test-delete-confirm input { width: 100%; box-sizing: border-box; }
 .test-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 0; }
 .test-facts div { padding: 8px 10px; border: 1px solid var(--ux-line); border-radius: 6px; }
 .test-facts dt { color: var(--ux-muted); font-size: 11px; }
 .test-facts dd { margin: 2px 0 0; font-size: 14px; }
 .test-failure { margin: 0; padding: 10px 12px; max-height: 140px; overflow: auto; white-space: pre-wrap; border-left: 3px solid var(--bad); background: #2a1512; font-size: 12px; }
 .test-card .test-detail h3 { font-size: 14px; }
+/* env_ai_dev#28: the Vanessa scenario of a test (source of truth in Aftertime) */
+.scenario { display: grid; gap: 10px; }
+.scenario-empty { display: grid; gap: 10px; max-width: 760px; }
+/* ski_hire/DEV/e2e#12: code of a Playwright test (read-only scenario of a web test) */
+.scenario-code summary { cursor: pointer; color: var(--ux-muted); font-size: 12px; }
+.scenario-code pre { margin: 6px 0 0; padding: 10px 12px; max-height: 520px; overflow: auto; border: 1px solid var(--line); background: var(--panel); font-size: 12px; white-space: pre; }
+.scenario-block { border: 1px solid var(--line); border-left: 3px solid var(--line); }
+.scenario-block.failed { border-left-color: var(--bad); }
+.scenario-block > header { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--panel); }
+.scenario-block > header button { margin-left: auto; }
+.scenario-block .chip { font-size: 10px; padding: 1px 6px; border: 1px solid var(--line); color: var(--ux-muted); }
+.scenario-steps { margin: 0; padding: 4px 10px 8px 52px; font-size: 12px; }
+.scenario-steps li::marker { color: var(--ux-muted); font-size: 10px; }
+.scenario-steps li { padding: 1px 0; }
+.scenario-steps li code { white-space: pre-wrap; word-break: break-word; background: none; }
+.scenario-steps li.comment code { color: var(--ux-muted); }
+.scenario-steps li.failed, .scenario-steps li.broken { background: #2a1512; }
+.scenario-steps li.skipped code { opacity: .55; }
+.scenario-steps .dot { display: inline-block; width: 8px; height: 8px; margin: 0 8px 0 4px; border-radius: 50%; background: var(--line); }
+.scenario-steps .dot.passed { background: #49d17d; }
+/* env_ai_dev#34: a step the machine under test began and has not finished (live run or the step it stopped at) */
+.scenario-steps .dot.running { background: #f6c86b; }
+.scenario-steps .dot.failed, .scenario-steps .dot.broken { background: var(--bad); }
+.scenario-edit { display: grid; gap: 6px; padding: 8px 10px; }
+.scenario-edit textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: inherit; background: var(--panel); border: 1px solid var(--line); }
+.scenario-edit div { display: flex; gap: 8px; }
+.scenario-history ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--ux-muted); }
 
 .ux-table { width: 100%; border-collapse: collapse; }
 .ux-table th { position: sticky; top: 0; padding: 7px 8px; background: #10231d; color: var(--ux-muted); font-size: 11px; font-weight: 600; text-align: left; text-transform: uppercase; letter-spacing: .04em; }
@@ -368,3 +400,70 @@
 .tests-row.head .sort-head:focus-visible { outline: 2px solid #9ec9ff; outline-offset: 2px; }
 .ux-table td.run-actions { white-space: nowrap; }
 .ux-table td.run-actions button + button { margin-left: 6px; }
+
+/* env_ai_dev#34: agents that report test runs (tokens) */
+.agents-panel { margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--line); background: var(--panel); display: grid; gap: 8px; }
+.agents-panel > header { display: flex; justify-content: space-between; align-items: center; }
+.agents-panel table { border-collapse: collapse; font-size: 12px; }
+.agents-panel th, .agents-panel td { text-align: left; padding: 3px 10px 3px 0; }
+.agents-token { padding: 8px; border-left: 3px solid #f6c86b; word-break: break-all; }
+.agents-new { display: flex; gap: 8px; }
+.agents-new input { flex: 1; }
+
+/* env_ai_dev#34: the step under way at the shown moment of an E2E run */
+.e2e-current-step { margin: 4px 0; padding: 4px 8px; font-size: 12px; border-left: 3px solid #f6c86b; background: rgba(246, 200, 107, .08); }
+.e2e-current-step.passed { border-left-color: #49d17d; }
+.e2e-current-step.failed, .e2e-current-step.broken { border-left-color: var(--bad); }
+.e2e-current-step code { background: none; white-space: pre-wrap; }
+
+/* env_ai_dev#35: Pause / Resume next to Stop */
+span.run-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* env_ai_dev#36: tree of test groups */
+.ux-seg { display: inline-flex; border: 1px solid var(--ux-line); border-radius: 6px; overflow: hidden; }
+.ux .ux-seg button { border: 0; border-radius: 0; background: none; color: var(--ux-muted); }
+.ux .ux-seg button.on { background: #16344a; color: #e6f2ed; }
+.tests-row.tree-group { background: #0f201b; border-bottom-color: #1d3b33; }
+.tests-row.tree-group:hover { background: #142a23; }
+.tests-row.tree-group .tree-title { grid-column: 3 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tree-title b { font-weight: 700; color: #e6f2ed; }
+.tree-title small { color: var(--ux-muted); font-size: 11px; }
+.tree-toggle { width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--ux-muted); font-size: 13px; cursor: pointer; }
+.tree-actions { margin-left: auto; display: inline-flex; gap: 4px; opacity: 0; transition: opacity .1s; }
+.tests-row.tree-group:hover .tree-actions, .tests-row.tree-group:focus-within .tree-actions { opacity: 1; }
+.tree-actions button { padding: 2px 8px; font-size: 12px; }
+.tree-totals { display: inline-flex; gap: 6px; font-size: 12px; }
+.tree-totals .ok { color: #6fd39b; }
+.tree-totals .bad { color: #ff8f86; }
+.tests-row[draggable="true"] { cursor: grab; }
+.tests-row.drop-into { box-shadow: inset 0 0 0 2px #64d8cb; background: #123a33; }
+.tests-row.drop-before { box-shadow: inset 0 3px 0 #64d8cb; }
+.tree-creator, .tree-editor, .tree-confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid #16302a; background: #10231d; }
+.tree-editor { padding: 0; background: none; border: 0; flex: 1; }
+.tree-creator input:first-of-type, .tree-editor input { flex: 1 1 260px; min-width: 160px; }
+.tree-creator > span { color: var(--ux-muted); font-size: 12px; }
+.tree-root-drop { padding: 10px 12px; color: var(--ux-muted); font-size: 12px; text-align: center; border-top: 1px dashed transparent; }
+.tree-root-drop.on { border: 2px dashed #2f5a50; margin: 6px; border-radius: 6px; }
+.tree-root-drop.drop-into { border-color: #64d8cb; color: #e6f2ed; background: #123a33; }
+.ux .tag.manual { border-color: #8f7dff; background: #2a2350; color: #cfc4ff; }
+.test-group-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ux-muted); }
+.test-group-pick select { max-width: 320px; }
+
+/* env_ai_dev#36: the toolbar belongs to the list column, the test card stands beside both */
+.tests-main { min-width: 0; }
+.tests-main .tests-table { max-height: calc(100vh - 300px); }
+
+/* env_ai_dev#36: a group and a test differ by colour and by the icon at the start of the row */
+.tests-row { grid-template-columns: 58px 120px minmax(220px, 1fr) 120px 120px 100px 130px; }
+.with-detail .tests-row { grid-template-columns: 58px 110px minmax(180px, 1fr) 100px 90px; }
+.row-lead { display: inline-flex; align-items: center; gap: 6px; }
+.row-kind { display: inline-block; width: 20px; font-style: normal; font-size: 15px; line-height: 1; text-align: center; }
+.tests-row.tree-group { background: #1c1a10; border-bottom-color: #3a3418; box-shadow: inset 3px 0 0 #d9a93a; }
+.tests-row.tree-group:hover { background: #262211; }
+.tests-row.tree-group .tree-title b { color: #f2cf73; }
+.tests-row.tree-group .tree-title small, .tests-row.tree-group .tree-toggle { color: #b9a46a; }
+.tests-row.tree-test { box-shadow: inset 3px 0 0 #2f7d6d; }
+.tests-row.tree-test.selected { box-shadow: inset 3px 0 0 var(--ux-focus); }
+.tests-row.tree-group.drop-into, .tests-row.tree-test.drop-into { box-shadow: inset 0 0 0 2px #64d8cb; background: #123a33; }
+.tests-row.tree-group.drop-before, .tests-row.tree-test.drop-before { box-shadow: inset 0 3px 0 #64d8cb; }
+.test-card-warn { font-size: 18px; color: #f2cf73; }

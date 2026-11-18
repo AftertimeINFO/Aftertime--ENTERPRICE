@@ -7,6 +7,11 @@ export function isActive(run: Row | undefined): boolean {
   return !!run && ACTIVE.has(run.status);
 }
 
+/** env_ai_dev#35: a paused run holds no stand, but can be resumed or stopped for good. */
+export function isPaused(run: Row | undefined): boolean {
+  return !!run && run.status === "paused";
+}
+
 /** BPMN element id → marker class for the phase states of a run. */
 export function elementMarkers(run: Row | undefined, nodes: Row[] = []): Record<string, string> {
   if (!run) return {};
@@ -36,7 +41,15 @@ export function runStatusLabel(run: Row | undefined): string {
     stopped: "Зупинено",
     error: `Помилка: ${run.error || ""}`,
   };
-  const label = labels[run.status] || run.status;
+  let label = labels[run.status] || run.status;
+  // env_ai_dev#35: a pause cancels the test going on and stops the suite; resuming runs the tests not fully done
+  if (run.pause_requested && !run.stop_requested && ACTIVE.has(run.status)) label = "Ставиться на паузу: поточний тест скасовується…";
+  if (run.status === "paused") {
+    const gate = run.gate || {};
+    const done = (gate.done || []).length;
+    const next = (gate.left || [])[0];
+    label = `На паузі${gate.planned ? ` · виконано ${done} з ${gate.planned}` : ""}${gate.cancelled ? ` · скасовано ${gate.cancelled}` : ""}${next ? ` · продовжить з ${next}` : ""}`;
+  }
   // a bridge started with --simulate times the phases itself: nothing ran on the stand
   return isSimulation(run) ? `Симуляція (тест не виконувався) · ${label}` : label;
 }

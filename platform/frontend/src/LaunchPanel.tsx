@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Row } from "./api";
-import { isActive, runStatusLabel, standLabel } from "./e2eRun";
+import { isActive, isPaused, runStatusLabel, standLabel } from "./e2eRun";
 import { ScreenWorkspace, streamsOf } from "./ScreenWorkspace";
 import { formatOffset, replayBounds } from "./replay";
 import { PrepProgress } from "./PrepProgress";
@@ -72,6 +72,11 @@ export function LaunchPanel({ onOpenLaunch, onError, onReplayProcess }: Props) {
     if (!current) return;
     try { await api.stopE2eRun(current.id); await refresh(); } catch (error) { onError(String(error)); }
   };
+  // env_ai_dev#35: pause between tests, resume
+  const togglePause = async () => {
+    if (!current) return;
+    try { await (isPaused(current) ? api.resumeE2eRun(current.id) : api.pauseE2eRun(current.id)); await refresh(); } catch (error) { onError(String(error)); }
+  };
   // A finished run is replayed with every recorded window on one clock.
   const [replayT, setReplayT] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -121,7 +126,13 @@ export function LaunchPanel({ onOpenLaunch, onError, onReplayProcess }: Props) {
     <section className="card launch-current">
       <header>
         <h3>Поточний запуск з Aftertime</h3>
-        {current && isActive(current) && <button onClick={stop} disabled={current.stop_requested}>{current.stop_requested ? "Зупиняється…" : "Зупинити"}</button>}
+        {current && (isActive(current) || isPaused(current)) && <span className="run-actions">
+          <button onClick={togglePause} disabled={current.stop_requested || (current.pause_requested && !isPaused(current)) || (isPaused(current) && busy)}
+            title={isPaused(current) ? (busy ? "Стенд зайнятий іншим прогоном" : "Продовжити з тестів, що не виконані повністю (скасований - першим)")
+              : "Пауза: поточний тест скасовується, набір зупиняється; продовження - з невиконаних тестів"}>
+            {isPaused(current) ? "Продовжити" : current.pause_requested ? "Ставиться на паузу…" : "Пауза"}</button>
+          <button onClick={stop} disabled={current.stop_requested}>{current.stop_requested ? "Зупиняється…" : "Зупинити"}</button>
+        </span>}
       </header>
       {current ? <>
         <b>{launchTitle(current)}</b>

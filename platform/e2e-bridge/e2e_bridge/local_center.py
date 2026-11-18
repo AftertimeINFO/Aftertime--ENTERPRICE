@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from e2e_bridge.center import CenterError
+from e2e_bridge.playwright_spec import scenario as playwright_scenario
 
 _NAME = re.compile(r"^[\w\-.]+$")
 _NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
@@ -58,12 +59,15 @@ class _Job:
 
 
 class LocalCenter:
-    def __init__(self, run_all: Path, jobs_dir: Path | None = None, reset_script: Path | None = None) -> None:
+    def __init__(self, run_all: Path, jobs_dir: Path | None = None, reset_script: Path | None = None,
+                 specs_dir: Path | None = None) -> None:
         self.run_all = Path(run_all)
         if not self.run_all.is_file():
             raise CenterError(f"run-all.ps1 не знайдено: {self.run_all}")
         self.root = self.run_all.parent
         self.jobs_dir = Path(jobs_dir) if jobs_dir else None
+        # ski_hire/DEV/e2e#12: Playwright tests (case field "spec") - their scenario is read from this folder
+        self.specs_dir = Path(specs_dir) if specs_dir else None
         # The script that resets the test clients after a forced stop (a killed runner cannot run its finally blocks).
         self.reset_script = reset_script or self.root / "vanessa" / "reset-ski-test-client.ps1"
         self._jobs: dict[str, _Job] = {}
@@ -101,8 +105,11 @@ class LocalCenter:
             cases = []
             for case_id in ids:
                 item = manifest.get(case_id, {})
-                cases.append({"id": case_id, "title": item.get("title") or item.get("expected") or case_id,
-                              "number": item.get("number"), "feature": item.get("feature")})
+                entry = {"id": case_id, "title": item.get("title") or item.get("expected") or case_id,
+                         "number": item.get("number"), "feature": item.get("feature")}
+                if not item.get("feature") and item.get("spec"):
+                    entry["script"] = playwright_scenario(self.specs_dir, item.get("spec"), case_id)
+                cases.append(entry)
             suites.append({"id": suite["id"], "title": suite.get("title") or suite["id"], "needs": suite.get("needs", {}),
                            "cases": cases})
         return {"suites": suites, "groups": cfg.get("groups", {})}

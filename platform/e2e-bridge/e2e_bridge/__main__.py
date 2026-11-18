@@ -76,7 +76,7 @@ def _dispatch(args: argparse.Namespace) -> int:
     settings = Settings.load(directory)
     bindings = load_bindings(directory, settings.packs_dir or directory.parent)
     # RUN_ALL in bridge.env: the bridge launches the stand's run-all.ps1 itself; otherwise an external control center (CENTER_URL).
-    center = LocalCenter(settings.run_all, settings.jobs_dir) if settings.run_all else Center(settings.center_url)
+    center = LocalCenter(settings.run_all, settings.jobs_dir, specs_dir=settings.specs_dir) if settings.run_all else Center(settings.center_url)
 
     if args.command == "import-results":
         uploader = Uploader(settings.aftertime_url)

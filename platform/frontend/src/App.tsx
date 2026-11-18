@@ -657,7 +657,7 @@ export default function App() {
         <div className="brand">
           <i />
           <span>
-            <b>AFTERTIME</b>
+            <b>AFTERTIME<em className="brand-version" title={`Версія Aftertime ${__APP_VERSION__}`}>v{__APP_VERSION__}</em></b>
             <small>MODEL LAB · SCRIPTED RUNTIME</small>
           </span>
         </div>

@@ -11,7 +11,7 @@ export const STATUS_VIEW: Record<string, { icon: string; label: string }> = {
 };
 
 export type TestFilters = { query: string; suite: string; statuses: string[]; flakyOnly: boolean };
-export type TestSort = "attention" | "name" | "passed" | "recent" | "duration" | "trend" | "stability";
+export type TestSort = "attention" | "name" | "passed" | "recent" | "duration" | "trend" | "stability" | "tree";
 /** A sort and its direction: ``reversed`` turns the natural order of the sort around (env_ai_dev#24). */
 export type SortState = { sort: TestSort; reversed: boolean };
 
@@ -44,6 +44,8 @@ export function sortTests(tests: Row[], sort: TestSort, reversed = false): Row[]
   const lasted = (test: Row) => (typeof test.last?.duration_ms === "number" ? test.last.duration_ms : -1);
   const key: (left: Row, right: Row) => number =
     sort === "name" ? () => 0
+    // env_ai_dev#36: the order set by dragging in the tree
+    : sort === "tree" ? (left, right) => (left.position ?? 0) - (right.position ?? 0) || (left.number ?? 1e9) - (right.number ?? 1e9)
     : sort === "recent" ? (left, right) => started(right) - started(left)
     // env_ai_dev#29: the latest successful run first; never passed - last
     : sort === "passed" ? (left, right) => passedAt(right) - passedAt(left)
@@ -82,9 +84,14 @@ export function percent(value: number | null | undefined): string {
 }
 
 /** Address of a view in the browser, so a test or a tab can be linked and survives a reload. */
+/** Tabs of the tests view: they follow the section in the address when no test is picked. */
+const TESTS_TABS = ["list", "launch", "agents"];
+
 export function parseRoute(hash: string): { section: string; id: string | null; tab: string | null } {
   const [section = "", second = "", third = ""] = hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
   if (section === "results") return { section, id: null, tab: second || null };
+  // env_ai_dev#36: #/tests/list (a tab of the tests view, no test picked) is a tab, not a test named "list"
+  if (section === "tests" && !third && TESTS_TABS.includes(second)) return { section, id: null, tab: second };
   return { section, id: second || null, tab: third || null };
 }
 

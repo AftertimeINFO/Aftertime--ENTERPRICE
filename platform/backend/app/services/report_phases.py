@@ -115,6 +115,7 @@ def derive_states(binding: dict[str, Any], status: str, data: dict[str, Any], me
         step = proof.get("step") if proof else None
         if step:
             item["evidence"] = str(step.get("name") or "")[:200]
+            item["evidence_source"] = "report"  # env_ai_dev#34: a report step, not a proof file of the stand
             item["at"] = step.get("stop") or step.get("start")
             detail = (step.get("statusDetails") or {}).get("message")
             if detail and not proof["passed"]:
@@ -207,11 +208,22 @@ def apply_to_run(db: Session, launch: ReportLaunch) -> bool:
     return _paint(db, run, launch)
 
 
+def _proven_by_stand(item: dict[str, Any]) -> bool:
+    """A phase proven by a file of the stand or by the agent's step events; one painted from a report may be repainted.
+
+    Phases painted before ``evidence_source`` existed carry the report step's text, never a file name.
+    """
+    evidence = str(item.get("evidence") or "")
+    if not evidence or item.get("evidence_source") == "report":
+        return False
+    return evidence == "steps" or bool(re.search(r"\.(json|txt|log)$", evidence))
+
+
 def _paint(db: Session, run: LabE2eRun, launch: ReportLaunch) -> bool:
     if run.kind != "binding" or not run.binding:
         return False
-    if any(item.get("evidence") for item in run.states or []):
-        return False  # proof files of the stand are the better witness
+    if any(_proven_by_stand(item) for item in run.states or []):
+        return False  # proof files of the stand (or step events of the agent) are the better witness
     binding = load_bindings().get(run.binding)
     cases = [(run.target or {}).get("case")] if (run.target or {}).get("case") else (binding or {}).get("runner", {}).get("cases") or []
     result = db.scalar(select(ReportResult).where(ReportResult.launch_id == launch.id, ReportResult.full_name.in_(cases)))
@@ -227,6 +239,22 @@ def _paint(db: Session, run: LabE2eRun, launch: ReportLaunch) -> bool:
         placed = placed_timeline(list(derived.values()), result.data or {}, scenario, run.finished_at) if scenario else []
     else:
         placed = timeline_of(list(derived.values()), run.claimed_at, run.finished_at)
+    if placed and not (run.target or {}).get("steps"):
+        # env_ai_dev#34: the report's step times are the better witness than the moment the bridge learned of the
+        # case end (all phases "passed" at once): its phase moments replace the phase entries of the timeline, and
+        # each phase is active from the moment the previous one was done, so a replay lights the task of the step shown
+        from app.services.step_events import merge_timeline
+        ordered = sorted(placed, key=lambda entry: entry["t"])
+        start = _scenario_start(run) if run.parent_id else run.claimed_at
+        previous = start.isoformat() if start else ordered[0]["t"]
+        entries = []
+        for entry in ordered:
+            entries.append({"t": previous, "phase": entry["phase"], "state": "active"})
+            entries.append(entry)
+            previous = entry["t"]
+        run.timeline = merge_timeline(run.timeline or [], entries)
+        db.commit()
+        return True
     changes = [entry for entry in placed if before.get(entry["phase"]) != entry["state"]]
     moved = {entry["phase"] for entry in changes}
     final = (run.finished_at or datetime.now(UTC)).isoformat()
