@@ -3,4 +3,4 @@
 Standard library only: it runs on the embeddable Python of the VM without installing anything.
 """
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"

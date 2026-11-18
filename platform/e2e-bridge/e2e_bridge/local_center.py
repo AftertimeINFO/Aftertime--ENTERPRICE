@@ -42,6 +42,10 @@ class _Job:
         self.lines: list[str] = []
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        # env_ai_dev#41 (1.2.1): a forced stop keeps the job "running" until the VM is cleaned, so the bridge (it stops
+        # reading at a final status) still gets the VM_STOP lines; ``cleaned`` is set when the cleaning is over
+        self.stopping = False
+        self.cleaned = threading.Event()
 
     def add(self, text: str) -> None:
         with self.lock:
@@ -180,7 +184,9 @@ class LocalCenter:
             job.status, job.finished = "stopped", time.time()
             return True
         if job.status == "running" and job.proc is not None:
-            job.status = "stopped"
+            if job.stopping:
+                return True
+            job.stopping = True
             job.add("--- stop requested: the process tree is killed, the test clients are reset")
             subprocess.call(["taskkill", "/PID", str(job.proc.pid), "/T", "/F"], creationflags=_NO_WINDOW)
             if self.reset_script.is_file():
@@ -188,6 +194,8 @@ class LocalCenter:
             self._restore_printer()
             if self.vm_stop_script.is_file():
                 threading.Thread(target=self._stop_vm, args=(job,), daemon=True).start()
+            else:
+                job.cleaned.set()
             return True
         return False
 
@@ -203,6 +211,8 @@ class LocalCenter:
                     job.add("--- " + line.strip())
         except Exception as exc:  # noqa: BLE001 - the stop itself is done; the log says what was not cleaned
             job.add(f"--- VM_STOP failed: {exc}")
+        finally:
+            job.cleaned.set()
 
     def _restore_printer(self) -> None:
         """run-all.ps1 remembers the user's default printer before tests switch it; a killed run cannot put it back."""
@@ -255,7 +265,10 @@ class LocalCenter:
                 if log:
                     log.close()
             job.exit = job.proc.wait()
-            outcome = job.status if job.status == "stopped" else ("passed" if job.exit == 0 else "failed")
+            if job.stopping:
+                # env_ai_dev#41 (1.2.1): the final status only after the VM cleaning, so its lines reach Aftertime
+                job.cleaned.wait(timeout=660)
+            outcome = "stopped" if job.stopping or job.status == "stopped" else ("passed" if job.exit == 0 else "failed")
         except OSError as exc:
             job.add(f"ERROR: {exc}")
             outcome = "failed"
