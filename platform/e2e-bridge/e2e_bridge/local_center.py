@@ -70,6 +70,9 @@ class LocalCenter:
         self.specs_dir = Path(specs_dir) if specs_dir else None
         # The script that resets the test clients after a forced stop (a killed runner cannot run its finally blocks).
         self.reset_script = reset_script or self.root / "vanessa" / "reset-ski-test-client.ps1"
+        # env_ai_dev#41: after a forced stop the VM is cleaned too: runners and all 1C sessions closed, its Apache stopped,
+        # real time back (the runner on the host is killed and cannot do it in its finally blocks)
+        self.vm_stop_script = self.root / "scripts" / "vm" / "stop-vm-run.ps1"
         self._jobs: dict[str, _Job] = {}
         self._order: list[str] = []
         self._queue: list[_Job] = []
@@ -183,8 +186,23 @@ class LocalCenter:
             if self.reset_script.is_file():
                 subprocess.call([find_pwsh(), "-NoProfile", "-File", str(self.reset_script)], cwd=self.root, creationflags=_NO_WINDOW)
             self._restore_printer()
+            if self.vm_stop_script.is_file():
+                threading.Thread(target=self._stop_vm, args=(job,), daemon=True).start()
             return True
         return False
+
+    def _stop_vm(self, job: "_Job") -> None:
+        """env_ai_dev#41: close runners and every 1C session on the VM, stop the VM's Apache, give it real time back.
+        About a minute over SSH, so it runs beside the stop; its lines (``VM_STOP ...``) go to the stopped job's log."""
+        try:
+            out = subprocess.run([find_pwsh(), "-NoProfile", "-File", str(self.vm_stop_script)], cwd=self.root,
+                                 capture_output=True, timeout=600, creationflags=_NO_WINDOW)
+            text = out.stdout.decode("utf-8", "replace") + out.stderr.decode("utf-8", "replace")
+            for line in text.splitlines():
+                if line.strip():
+                    job.add("--- " + line.strip())
+        except Exception as exc:  # noqa: BLE001 - the stop itself is done; the log says what was not cleaned
+            job.add(f"--- VM_STOP failed: {exc}")
 
     def _restore_printer(self) -> None:
         """run-all.ps1 remembers the user's default printer before tests switch it; a killed run cannot put it back."""

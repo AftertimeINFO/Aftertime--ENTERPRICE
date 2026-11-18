@@ -209,26 +209,71 @@ def center_runs(limit: int = 30, db: Session = Depends(get_db)) -> list[dict[str
     return [_summary(run) for run in runs]
 
 
+# env_ai_dev#41: stops asked for jobs of the control center that no Aftertime run owns (started in the center's own
+# launcher, by a script, by CI). They wait in the snapshot "center-stop" until the bridge sees the job gone.
+STOP_KEY = "center-stop"
+
+
+def _pending_stops(db: Session) -> list[str]:
+    holder = db.get(CenterSnapshot, STOP_KEY)
+    return list((holder.data or {}).get("jobs") or []) if holder else []
+
+
+def _set_pending_stops(db: Session, jobs: list[str]) -> None:
+    holder = db.get(CenterSnapshot, STOP_KEY) or CenterSnapshot(id=STOP_KEY)
+    holder.data = {"jobs": jobs}
+    holder.received_at = datetime.now(UTC)
+    db.add(holder)
+
+
 @router.post("/center/state")
 def push_center_state(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
-    """The bridge reports what the control center shows: catalog, stand health, queue, history."""
+    """The bridge reports what the control center shows: catalog, stand health, queue, history.
+    The reply carries ``stop``: jobs of the center the bridge has to stop (env_ai_dev#41)."""
     snapshot = db.get(CenterSnapshot, "center") or CenterSnapshot(id="center")
     snapshot.data = body
     snapshot.received_at = datetime.now(UTC)
     db.add(snapshot)
+    # a stop is done once the job neither runs nor waits in the queue
+    live = {body.get("running")} | {str(item.get("id") if isinstance(item, dict) else item) for item in body.get("queue") or []}
+    pending = [job for job in _pending_stops(db) if job in live]
+    if pending != _pending_stops(db):
+        _set_pending_stops(db, pending)
     db.commit()
     # The catalog of the suite lives in Aftertime: tests stay browsable with the bridge offline.
     synced = sync_catalog(db, body.get("catalog") or {})
-    return {"ok": True, "tests": synced}
+    return {"ok": True, "tests": synced, "stop": pending}
 
 
 @router.get("/center/state")
 def center_state(db: Session = Depends(get_db)) -> dict[str, Any]:
     snapshot = db.get(CenterSnapshot, "center")
     if not snapshot:
-        return {"online": False, "received_at": None, "data": {}}
+        return {"online": False, "received_at": None, "data": {}, "stop_pending": _pending_stops(db)}
     age = datetime.now(UTC) - snapshot.received_at
-    return {"online": age < BRIDGE_TIMEOUT, "received_at": snapshot.received_at, "data": snapshot.data}
+    return {"online": age < BRIDGE_TIMEOUT, "received_at": snapshot.received_at, "data": snapshot.data,
+            "stop_pending": _pending_stops(db)}
+
+
+@router.post("/center/stop")
+def stop_center_job(body: dict[str, Any] | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """env_ai_dev#41: stop what the stand runs, wherever it was started. ``job`` - a job of the control center,
+    by default the one running now. A job of an Aftertime run stops as that run does (``stop_requested``); any other
+    job is handed to the bridge, which stops it in the control center within a state push."""
+    snapshot = db.get(CenterSnapshot, "center")
+    data = snapshot.data if snapshot else {}
+    job = str((body or {}).get("job") or data.get("running") or "")
+    if not job:
+        raise HTTPException(409, "Стенд нічого не виконує")
+    run = db.scalar(select(LabE2eRun).where(LabE2eRun.center_job_id == job, LabE2eRun.status.in_(ACTIVE)))
+    if run:
+        stop_e2e_run(run.id, db)
+        return {"ok": True, "job": job, "via": "run", "run": run.id}
+    pending = _pending_stops(db)
+    if job not in pending:
+        _set_pending_stops(db, pending + [job])
+        db.commit()
+    return {"ok": True, "job": job, "via": "bridge", "run": None}
 
 
 def _bound_tests(db: Session, version_id: str) -> dict[str, dict[str, Any]]:

@@ -68,3 +68,22 @@ def test_stop_queued_job(tmp_path):
     assert center.job(second)["status"] == "stopped"
     center.stop(first)
     wait_done(center, first)
+
+
+def test_stop_running_job_cleans_the_vm(tmp_path):
+    # env_ai_dev#41: a forced stop runs scripts/vm/stop-vm-run.ps1; its lines land in the stopped job's log
+    vm = tmp_path / "scripts" / "vm"
+    vm.mkdir(parents=True)
+    (vm / "stop-vm-run.ps1").write_text("Write-Output 'VM_STOP apache: VM_APACHE_STOPPED'\nWrite-Output 'VM_STOP done'", encoding="utf-8")
+    center = make(tmp_path, "Start-Sleep 30\nexit 0")
+    job_id = center.run([], "one", suites=["a"])
+    end = time.time() + 20
+    while center.job(job_id)["status"] != "running" and time.time() < end:
+        time.sleep(0.2)
+    assert center.stop(job_id) is True
+    end = time.time() + 30
+    while "--- VM_STOP done" not in center.job(job_id)["lines"] and time.time() < end:
+        time.sleep(0.3)
+    lines = center.job(job_id)["lines"]
+    assert center.job(job_id)["status"] == "stopped"
+    assert "--- VM_STOP apache: VM_APACHE_STOPPED" in lines and "--- VM_STOP done" in lines

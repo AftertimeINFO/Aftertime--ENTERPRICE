@@ -118,6 +118,10 @@ export function LaunchPanel({ onOpenLaunch, onError, onReplayProcess }: Props) {
       </div>
       <span className="muted">
         {data.running ? `У центрі виконується ${data.running}` : "Центр вільний"}
+        {data.running && <button className="stand-stop" disabled={(center?.stop_pending || []).includes(data.running)}
+          title="Зупинити прогін, що зараз виконується на стенді, звідки б його не запустили (Aftertime, панель центру, CI)"
+          onClick={() => api.stopCenterJob(data.running).then(() => refresh()).catch((error) => onError(String(error)))}>
+          {(center?.stop_pending || []).includes(data.running) ? "Зупиняється…" : "Зупинити прогін стенда"}</button>}
         {data.queue?.length ? ` · у черзі ${data.queue.length}` : ""}
         {center?.received_at ? ` · оновлено ${new Date(center.received_at).toLocaleTimeString("uk-UA")}` : ""}
       </span>

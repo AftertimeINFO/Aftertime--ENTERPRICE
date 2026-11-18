@@ -50,6 +50,8 @@ export const api = {
   workflowReportResults: (versionId: string, limit = 10) => request<Row[]>(`/lab/workflows/${versionId}/report-results?limit=${limit}`),
   e2eFrameUrl: (id: string) => `${API}/lab/e2e-frames/${encodeURIComponent(id)}`,
   stopE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/stop`, json("POST")),
+  // env_ai_dev#41: stop what the stand runs now, wherever it was started (Aftertime, the center's launcher, CI)
+  stopCenterJob: (job?: string) => request<Row>("/lab/center/stop", json("POST", job ? { job } : {})),
   // env_ai_dev#35: the test going on finishes, the next one waits until the run is resumed
   pauseE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/pause`, json("POST")),
   resumeE2eRun: (id: string) => request<Row>(`/lab/e2e-runs/${id}/resume`, json("POST")),

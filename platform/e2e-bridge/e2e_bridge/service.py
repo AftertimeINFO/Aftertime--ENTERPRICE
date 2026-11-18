@@ -38,8 +38,8 @@ class Aftertime:
     def claim(self) -> dict[str, Any] | None:
         return self._call("POST", "/lab/e2e-runs/claim")
 
-    def push_state(self, state: dict[str, Any]) -> None:
-        self._call("POST", "/lab/center/state", state)
+    def push_state(self, state: dict[str, Any]) -> dict[str, Any]:
+        return self._call("POST", "/lab/center/state", state) or {}
 
     def frame(self, run_id: str, jpeg: bytes, captured_at: str, stream: str = MAIN_SCREEN, title: str = "") -> None:
         request = urllib.request.Request(
@@ -503,9 +503,18 @@ def push_state(aftertime: Aftertime, center: Center, echo: Callable[[dict], None
         state = {"error": str(exc)}
     state.pop("reports", None)
     try:
-        aftertime.push_state(state)
+        reply = aftertime.push_state(state)
     except OSError as exc:
         echo({"type": "error", "message": f"Aftertime недоступний: {exc}"})
+        return
+    # env_ai_dev#41: Aftertime asked to stop jobs no Aftertime run owns (started in the center itself)
+    for job in (reply or {}).get("stop") or []:
+        try:
+            done = center.stop(str(job))
+        except CenterError as exc:
+            echo({"type": "error", "message": f"Зупинка {job} у центрі не вдалась: {exc}"})
+            continue
+        echo({"type": "center-stop", "job": job, "ok": done})
 
 
 def _keep_pushing_state(aftertime: Aftertime, center: Center, echo: Callable[[dict], None], every: float) -> None:
