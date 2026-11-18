@@ -11,12 +11,53 @@ from datetime import UTC, datetime
 from typing import Any, Iterable
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models import LabE2eRun, ReportLaunch, ReportResult
 
 GOOD = {"passed"}
 BAD = {"failed", "broken"}
+# final states of a test run inside a suite run (as tests_catalog.LIVE_FINAL)
+LIVE_FINAL = {"passed", "failed"}
+EPOCH = datetime.min.replace(tzinfo=UTC)
+
+
+def _aware(value: Any) -> datetime:
+    if not isinstance(value, datetime):
+        return EPOCH
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def newest_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Order by the real time of the suite run (``run_created``), then by the result inside it (``result_at``).
+
+    Result times come from the clock of the machine under test, which date-shifted chains move."""
+    return sorted(rows, key=lambda row: (_aware(row.get("run_created")), _aware(row.get("result_at"))), reverse=True)
+
+
+def live_rows(db: Session) -> list[dict[str, Any]]:
+    """Tests that ended inside a suite run whose report is not imported yet (env_ai_dev#43).
+
+    The bridge closes a run of every test (kind "binding", ``target.case``) when the test ends; the report of
+    the suite arrives only when the whole suite run ends.  Once a report of that suite run is imported it wins,
+    so a test is never counted twice (as ``tests_catalog.with_live_results`` for the table)."""
+    reported = set(db.scalars(select(ReportLaunch.e2e_run_id).where(ReportLaunch.e2e_run_id.is_not(None))))
+    parent = aliased(LabE2eRun)
+    runs = db.execute(
+        select(LabE2eRun.parent_id, LabE2eRun.target, LabE2eRun.status, LabE2eRun.finished_at,
+               parent.created_at.label("run_created"))
+        .join(parent, parent.id == LabE2eRun.parent_id)
+        .where(LabE2eRun.kind == "binding", LabE2eRun.status.in_(LIVE_FINAL), LabE2eRun.finished_at.is_not(None))
+    ).mappings()
+    rows = []
+    for run in runs:
+        case = (run["target"] or {}).get("case") if isinstance(run["target"], dict) else None
+        if not case or run["parent_id"] in reported:
+            continue
+        rows.append({"full_name": case, "status": run["status"], "launch_id": f"live:{run['parent_id']}",
+                     "e2e_run_id": run["parent_id"], "start": run["finished_at"],
+                     "run_created": run["run_created"], "result_at": run["finished_at"]})
+    return rows
 
 
 def run_versions(runs: Iterable[tuple[str, str | None, dict | None]]) -> dict[str, str]:
@@ -125,13 +166,15 @@ def version_summary(db: Session, test_ids: list[str], level: int = 4) -> dict[st
     versions = run_versions(db.execute(select(LabE2eRun.id, LabE2eRun.parent_id, LabE2eRun.stand)).tuples())
     # Result times come from the clock of the machine under test, which date-shifted chains move: order by the
     # real time of the run, then by the result inside it.
-    rows = db.execute(
+    reports = db.execute(
         select(ReportResult.full_name, ReportResult.status, ReportResult.launch_id, ReportLaunch.e2e_run_id,
-               func.coalesce(LabE2eRun.finished_at, LabE2eRun.created_at).label("start"))
+               func.coalesce(LabE2eRun.finished_at, LabE2eRun.created_at).label("start"),
+               LabE2eRun.created_at.label("run_created"), ReportResult.start.label("result_at"))
         .join(ReportLaunch, ReportLaunch.id == ReportResult.launch_id)
         .join(LabE2eRun, LabE2eRun.id == ReportLaunch.e2e_run_id)
-        .order_by(LabE2eRun.created_at.desc(), ReportResult.start.desc().nulls_last())
     ).mappings()
+    # env_ai_dev#43: tests of a suite run still going (or ended without a report) count on its version too
+    rows = newest_first([dict(row) for row in reports] + live_rows(db))
     # ``level`` groups versions (version_key): the summary of 1.75.0.* takes the latest result of a test on any 1.75.0.x
     results = [{**row, "exact": versions.get(row["e2e_run_id"]),
                 "version": version_key(versions.get(row["e2e_run_id"]), level)} for row in rows]

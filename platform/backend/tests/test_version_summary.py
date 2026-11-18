@@ -111,3 +111,21 @@ def test_endpoint_levels_on_the_live_database():
     assert fixes["level"] == 3 and fixes["version"].endswith(".*") and fixes["versions"][0]["members"]
     assert fixes["executed"] >= exact["executed"] and minor["executed"] >= fixes["executed"]
     assert len(minor["versions"]) <= len(fixes["versions"]) <= len(exact["versions"])
+
+
+def test_live_results_of_a_running_suite_count_on_its_version():
+    """env_ai_dev#43: tests that ended in a suite run without an imported report count on the run's version."""
+    from app.services.version_summary import newest_first
+    old = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+    new = datetime(2026, 11, 18, 15, 0, tzinfo=UTC)
+    rows = newest_first([
+        {"full_name": "a", "status": "failed", "version": "1.79.3.0", "launch_id": "l1", "start": old,
+         "run_created": old, "result_at": datetime(2026, 11, 22, 9, 0)},  # clock-shifted, naive
+        {"full_name": "a", "status": "passed", "version": "1.79.3.0", "launch_id": "live:r2", "start": new,
+         "run_created": new, "result_at": new},
+        {"full_name": "b", "status": "passed", "version": "1.79.3.0", "launch_id": "live:r2", "start": new,
+         "run_created": new, "result_at": None},
+    ])
+    summary = summarize_version(rows, ["a", "b", "c"])
+    assert summary["statuses"] == {"a": "passed", "b": "passed"}
+    assert (summary["executed"], summary["passed"], summary["launches"]) == (2, 2, 2)
