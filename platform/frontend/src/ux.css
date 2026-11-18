@@ -454,8 +454,8 @@ span.run-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .tests-main .tests-table { max-height: calc(100vh - 300px); }
 
 /* env_ai_dev#36: a group and a test differ by colour and by the icon at the start of the row */
-.tests-row { grid-template-columns: 84px 120px minmax(220px, 1fr) 120px 120px 100px 130px; }
-.with-detail .tests-row { grid-template-columns: 84px 110px minmax(180px, 1fr) 100px 90px; }
+.tests-row { grid-template-columns: 136px 120px minmax(220px, 1fr) 120px 120px 100px 130px; }
+.with-detail .tests-row { grid-template-columns: 136px 110px minmax(180px, 1fr) 100px 90px; }
 .row-lead { display: inline-flex; align-items: center; gap: 6px; }
 .row-kind { display: inline-block; width: 20px; font-style: normal; font-size: 15px; line-height: 1; text-align: center; }
 .tests-row.tree-group { background: #1c1a10; border-bottom-color: #3a3418; box-shadow: inset 3px 0 0 #d9a93a; }
@@ -471,3 +471,5 @@ span.run-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .row-slot { display: inline-block; width: 20px; height: 22px; }
 .tree-folder { padding: 0; border: 0; background: none; cursor: pointer; }
 .tree-folder:hover, .tree-level:hover { filter: brightness(1.3); }
+/* env_ai_dev#39 (1.1.1): відступ іконки й кнопок за рівнем дерева; прапорець - першим, в одному стовпці */
+.row-indent { display: inline-block; flex: none; height: 1px; }

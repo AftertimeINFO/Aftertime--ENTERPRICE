@@ -6,12 +6,16 @@ import { canDrop, dropPlan, groupOptions, type TreeNode, type TreeRow } from "./
 import { StatusBadge, Trend } from "./ui";
 
 /** The cells of a test in the tests table (list and tree share them); ``depth`` indents the title in the tree. */
+/** env_ai_dev#39 (1.1.1): кожен наступний рівень дерева зсуває іконку й кнопки рядка вправо (до 5 рівнів, далі - як п'ятий). */
+export const leadIndent = (depth: number) => <i className="row-indent" aria-hidden="true" style={{ width: Math.min(Math.max(depth, 0), 5) * 12 }} />;
+
 export function TestCells({ test, chosen, onChoose, depth = 0 }: { test: Row; chosen: boolean; onChoose: () => void; depth?: number }) {
   return <>
     <span className="row-lead" onClick={(event) => event.stopPropagation()}>
+      <input type="checkbox" aria-label={`Вибрати ${test.title}`} checked={chosen} onChange={onChoose} />
+      {leadIndent(depth)}
       <i className="row-kind test" title="Тест" aria-hidden="true">🧪</i>
       <i className="row-slot" aria-hidden="true" />
-      <input type="checkbox" aria-label={`Вибрати ${test.title}`} checked={chosen} onChange={onChoose} />
     </span>
     <span><StatusBadge status={test.status} /></span>
     <span className="tests-title" style={depth ? { paddingLeft: depth * 20 } : undefined}>
@@ -143,6 +147,10 @@ export function TestTree({ groups, rows, selectedId, chosen, setChosen, ordered,
           onDragStart={(event) => startDrag(event, { kind: "group", id: group.id })} onDragEnd={endDrag}
           onClick={() => editing !== group.id && onToggle(group.id)}>
           <span className="row-lead" onClick={(event) => event.stopPropagation()}>
+            <input type="checkbox" aria-label={`Вибрати всі тести групи ${group.title}`} checked={all} disabled={!tests.length}
+              ref={(input) => { if (input) input.indeterminate = some; }}
+              onChange={() => setChosen((current) => all ? current.filter((id) => !tests.includes(id)) : [...new Set([...current, ...tests])])} />
+            {leadIndent(depth)}
             {/* env_ai_dev#39: папка - кнопка (відкрита/закрита), поруч - згорнути/розгорнути весь рівень */}
             <button type="button" className="row-kind group tree-folder" title={open ? "Згорнути групу" : "Розгорнути групу"}
               aria-label={open ? `Згорнути групу ${group.title}` : `Розгорнути групу ${group.title}`} aria-expanded={open}
@@ -150,9 +158,6 @@ export function TestTree({ groups, rows, selectedId, chosen, setChosen, ordered,
             <button type="button" className="tree-toggle tree-level row-slot" title={levelOpen ? "Згорнути всі групи цього рівня" : "Розгорнути всі групи цього рівня"}
               aria-label={levelOpen ? `Згорнути всі групи рівня ${group.title}` : `Розгорнути всі групи рівня ${group.title}`}
               onClick={() => onToggleLevel(group.id)}>{levelOpen ? "⊟" : "⊞"}</button>
-            <input type="checkbox" aria-label={`Вибрати всі тести групи ${group.title}`} checked={all} disabled={!tests.length}
-              ref={(input) => { if (input) input.indeterminate = some; }}
-              onChange={() => setChosen((current) => all ? current.filter((id) => !tests.includes(id)) : [...new Set([...current, ...tests])])} />
           </span>
           <span className="tree-totals" title={`Пройдено ${totals.passed}, збій ${totals.failed}, не запускались ${totals.never}`}>
             {totals.passed > 0 && <b className="ok">✓ {totals.passed}</b>}{totals.failed > 0 && <b className="bad">✕ {totals.failed}</b>}

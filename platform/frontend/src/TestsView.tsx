@@ -364,7 +364,7 @@ export function TestsView({ selectedId, tab, onSelect, onTab, onOpenProcess, onO
 
         <div className="tests-table" ref={list} tabIndex={0} onKeyDown={moveSelection} aria-label="Перелік тестів; стрілки вгору й вниз перемикають тест">
           <div className="tests-row head" role="row">
-            <span className="row-lead"><i className="row-kind" aria-hidden="true" /><input type="checkbox" aria-label="Вибрати всі показані" checked={allChosen}
+            <span className="row-lead"><input type="checkbox" aria-label="Вибрати всі показані" checked={allChosen}
               onChange={() => setChosen(allChosen ? [] : visible.map((test) => test.id))} /></span>
             <SortHeader label="Статус" sort="attention" state={order} onSort={sortBy} />
             <SortHeader label="Тест" sort="name" state={order} onSort={sortBy} />
