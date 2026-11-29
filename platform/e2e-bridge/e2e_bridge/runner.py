@@ -71,6 +71,9 @@ class Settings:
     features_dir: Path | None = None
     # Root of the Playwright tests (case field "spec" is relative to it): their scenario is shown in the test card.
     specs_dir: Path | None = None
+    # The .gitlab-ci.yml of the stand: its jobs run here when Aftertime starts a local pipeline (GitLab down or not)
+    pipeline_file: Path | None = None
+    pipeline_work_dir: Path | None = None
 
     @classmethod
     def load(cls, config_dir: Path) -> "Settings":
@@ -101,6 +104,8 @@ class Settings:
             stand_command=values.get("STAND_COMMAND", ""),
             features_dir=Path(values["FEATURES_DIR"]) if values.get("FEATURES_DIR") else None,
             specs_dir=Path(values["SPECS_DIR"]) if values.get("SPECS_DIR") else None,
+            pipeline_file=Path(values["PIPELINE_FILE"]) if values.get("PIPELINE_FILE") else None,
+            pipeline_work_dir=Path(values["PIPELINE_WORK_DIR"]) if values.get("PIPELINE_WORK_DIR") else None,
         )
 
 

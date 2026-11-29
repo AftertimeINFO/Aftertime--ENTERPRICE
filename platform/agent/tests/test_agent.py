@@ -93,3 +93,30 @@ def test_gate_asks_the_server_and_stays_open_without_it(tmp_path):
     assert Agent(GateApi({"stop": True}), tmp_path).gate("a")["stop"] is True
     closed = Agent(GateApi(OSError("down")), tmp_path).gate("a")
     assert closed["pause"] is False and closed["stop"] is False
+
+
+# ---------------------------------------------------------------- files of the machine (Aftertime 1.7.0)
+
+def test_files_only_under_allowed_roots_and_big_files_end(tmp_path):
+    root = tmp_path / "logs"
+    run = root / "issue-setup-1"
+    run.mkdir(parents=True)
+    (run / "setup.log").write_bytes("﻿помилка ПРРО".encode("utf-8"))
+    (run / "big.log").write_bytes(b"a" * 1_200_000 + b"THE END")
+    (tmp_path / "secret.txt").write_text("no")
+    agent = Agent(FakeApi(), tmp_path / "work", file_roots=[root])
+
+    listing = agent.answer_file({"kind": "list", "path": str(root)})
+    assert [entry["name"] for entry in listing["entries"]] == ["issue-setup-1"]
+    assert listing["entries"][0]["dir"] is True
+
+    text = agent.answer_file({"kind": "read", "path": str(run / "setup.log")})
+    assert text["content"] == "помилка ПРРО" and text["encoding"] == "utf-8-sig" and not text["truncated"]
+
+    big = agent.answer_file({"kind": "read", "path": str(run / "big.log")})
+    assert big["truncated"] and big["content"].endswith("THE END") and len(big["content"]) == 1_000_000
+
+    import pytest
+    for outside in (tmp_path / "secret.txt", run / ".." / ".." / "secret.txt"):
+        with pytest.raises(PermissionError):
+            agent.answer_file({"kind": "read", "path": str(outside)})

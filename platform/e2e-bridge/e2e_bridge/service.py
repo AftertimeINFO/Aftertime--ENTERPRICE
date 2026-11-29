@@ -186,6 +186,8 @@ class Screens:
             send_recording=lambda archive, started, screen=screen: sink.aftertime.recording(
                 run_id, archive, started, screen.id, screen.title),
             env=env,
+            # why a window gives no frames goes to the run's log at once, not only "0 frames" at the end
+            report=lambda text, screen=screen: sink({"type": "log", "line": f"Aftertime: вікно «{screen.title or screen.id}» — {text}"}),
         )) for screen in screens]
 
     def start(self) -> None:
@@ -524,6 +526,22 @@ def _keep_pushing_state(aftertime: Aftertime, center: Center, echo: Callable[[di
         time.sleep(every)
 
 
+def start_pipelines(aftertime: Aftertime, settings: Settings, echo: Callable[[dict], None]) -> bool:
+    """Local CI/CD pipelines run beside the E2E runs: a job of a pipeline may itself start an E2E run through Aftertime."""
+    if not settings.pipeline_file:
+        return False
+    import os
+
+    from e2e_bridge.pipelines import PipelineWorker
+
+    work = settings.pipeline_work_dir or ((settings.jobs_dir or settings.run_root) / "pipelines")
+    worker = PipelineWorker(aftertime, settings.pipeline_file, work, echo,
+                            extra_env={"DEV_ROOT": os.environ.get("AFTERTIME_PROJECT_ROOT", "")})
+    threading.Thread(target=worker.serve, args=(settings.poll_seconds,), daemon=True, name="pipelines").start()
+    echo({"type": "pipelines", "file": str(settings.pipeline_file), "work": str(work)})
+    return True
+
+
 def serve(
     aftertime: Aftertime,
     bindings: dict[str, Binding],
@@ -538,6 +556,7 @@ def serve(
     if not once:
         threading.Thread(target=_keep_pushing_state, args=(aftertime, center, echo, settings.poll_seconds * 2),
                          daemon=True).start()
+        start_pipelines(aftertime, settings, echo)
     while True:
         try:
             run = aftertime.claim()

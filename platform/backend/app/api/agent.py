@@ -203,30 +203,35 @@ def run_steps(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
     run = db.get(LabE2eRun, run_id)
     if not run:
         raise HTTPException(404, "Прогін не знайдено")
-    steps: list[dict[str, Any]] = []
-    open_by_line: dict[Any, dict[str, Any]] = {}
-    for row in db.scalars(select(LabStepEvent).where(LabStepEvent.run_id == run_id).order_by(LabStepEvent.at, LabStepEvent.seq)):
-        key = (row.line, row.file)
-        if row.event == "start":
-            entry = {"line": row.line, "file": row.file, "text": row.text, "block_index": row.block_index,
-                     "step_index": row.step_index, "phase": row.phase, "context": row.context,
-                     "started_at": row.at, "finished_at": None, "status": "started", "error": None}
-            steps.append(entry)
-            open_by_line[key] = entry
-            continue
-        entry = open_by_line.pop(key, None)
-        if entry is None:
-            entry = {"line": row.line, "file": row.file, "text": row.text, "block_index": row.block_index,
-                     "step_index": row.step_index, "phase": row.phase, "context": row.context,
-                     "started_at": row.at, "finished_at": None, "status": "started", "error": None}
-            steps.append(entry)
-        entry.update({"finished_at": row.at, "status": row.status, "error": row.error})
-    # A step Vanessa finished by another path (no end event) is done when the next one began: Vanessa runs steps in
-    # order and reports every failure; it is marked "implied" so the card can tell it from a reported end.
-    for index, entry in enumerate(steps[:-1]):
-        if entry["status"] == "started":
-            entry.update({"status": "passed", "finished_at": steps[index + 1]["started_at"], "implied": True})
-    if steps and steps[-1]["status"] == "started" and run.status == "passed":
-        steps[-1].update({"status": "passed", "finished_at": run.finished_at, "implied": True})
+    rows = list(db.scalars(select(LabStepEvent).where(LabStepEvent.run_id == run_id).order_by(LabStepEvent.at, LabStepEvent.seq)))
+    # Aftertime 1.15.0 (B24 26027): the merging lives in step_events.merge_steps and gives every step its duration_ms
+    steps = step_events.merge_steps(rows, run.status, run.finished_at)
     target = run.target or {}
     return {"run_id": run.id, "case": target.get("case"), "scenario_version": target.get("scenario_version"), "steps": steps}
+
+
+@router.get("/lab/tests/{test_id}/step-durations")
+def test_step_durations(test_id: str, version: int | None = None, runs: int = 10, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """How long every scenario line of a test takes (Aftertime 1.15.0, B24 26027): over the latest ``runs`` runs of the
+    test with step events for one scenario version (the given one, else the version of its newest such run)."""
+    runs = max(1, min(int(runs), 50))
+    candidates = list(db.scalars(select(LabE2eRun).where(LabE2eRun.kind == "binding")
+                                 .order_by(LabE2eRun.claimed_at.desc().nullslast()).limit(400)))
+    chosen: list[LabE2eRun] = []
+    for run in candidates:
+        target = run.target or {}
+        if target.get("case") != test_id or not target.get("steps"):
+            continue
+        if version is None:
+            version = target.get("scenario_version")
+        if target.get("scenario_version") != version:
+            continue
+        chosen.append(run)
+        if len(chosen) >= runs:
+            break
+    merged = []
+    for run in chosen:
+        rows = list(db.scalars(select(LabStepEvent).where(LabStepEvent.run_id == run.id).order_by(LabStepEvent.at, LabStepEvent.seq)))
+        merged.append(step_events.merge_steps(rows, run.status, run.finished_at))
+    return {"test_id": test_id, "scenario_version": version, "runs": [run.id for run in chosen],
+            "lines": step_events.step_durations(merged)}

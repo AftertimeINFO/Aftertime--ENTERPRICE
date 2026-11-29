@@ -1,0 +1,117 @@
+{
+  "id": "agents",
+  "name": "Агенти ШІ",
+  "version": "0.7.0",
+  "minAppVersion": "1.12.0",
+  "description": "Агенти Claude по задачах Bitrix24: сесія на задачу (продовження, розгалуження), правила проєкту (CLAUDE.md, навички, MCP), профіль контуру (DEV - запис, TEST/PROD - читання), схвалення викликів, план перед виконанням, зупинка, змінені файли, витрати й чернетки записів часу. Агента виконує ранер на хості (Claude Agent SDK).",
+  "author": "Aftertime",
+  "backend": "backend",
+  "enabledByDefault": false,
+  "views": [
+    {
+      "id": "sessions",
+      "title": "Агенти",
+      "description": "Сесії агентів по задачах: розмова, виклики інструментів, схвалення, план, зупинка"
+    },
+    {
+      "id": "setup",
+      "title": "Налаштування агентів",
+      "description": "Ранери, підключення (рушій, вхід, моделі), інструкція налаштування"
+    },
+    {
+      "id": "policy",
+      "title": "Дозволи агентів",
+      "description": "Підсистема дозволів: правила (дозволити, спитати, заборонити), перевірка команди, журнал рішень"
+    }
+  ],
+  "settings": [
+    {
+      "key": "cwd",
+      "title": "Робоча тека агентів",
+      "type": "string",
+      "default": "D:\\DEV2",
+      "help": "Корінь проєкту на хості: звідти агент бере CLAUDE.md, CLAUDE.local.md, навички й .mcp.json"
+    },
+    {
+      "key": "setting_sources",
+      "title": "Джерела правил",
+      "type": "string",
+      "default": "project, local",
+      "help": "Через кому: project, local, user. user додає ~/.claude (MCP і дозволи користувача) - дозволи звідти схвалюють виклики без питання"
+    },
+    {
+      "key": "profiles",
+      "title": "Профілі контурів (JSON)",
+      "type": "text",
+      "default": "{\"dev\": {\"access\": \"write\", \"lock\": \"edt:CORE_DEV\"}}",
+      "help": "Контур без запису тут бере доступ з моделі контуру: readonly - читання, інакше запис. Поля: access (write|read), lock (спільний ресурс), lock_mode (calls - типово: кілька сесій працюють одночасно, а лише виклики lock_calls (оновлення бази, видалення й перейменування метаданих EDT) виконує одна сесія за раз; turn - ресурс зайнятий на весь хід сесії, як до 1.28.0), lock_calls (regex імен інструментів), deny (додаткові regex)"
+    },
+    {
+      "key": "deny_patterns",
+      "title": "Заборонено завжди (regex, по рядку)",
+      "type": "text",
+      "default": "ManageCfgSupport\n-disableSupport\ngit\\s+push\ngit\\s+(checkout\\s+-b|switch\\s+-c|branch\\s+[^-\\s]|worktree\\s+add)\ntaskkill\nrm\\s+-rf\\s+/",
+      "help": "Виклик інструмента, у назві чи вхідних даних якого є збіг, відхиляється хуком PreToolUse ще до схвалення"
+    },
+    {
+      "key": "read_deny_patterns",
+      "title": "Заборонено в контурах лише для читання (regex)",
+      "type": "text",
+      "default": "^mcp__edt__(update_database|delete_|rename_|modify_|create_|write_|clone_|import_|clean_|merge_|sort_|adopt_|apply_quick_fix)\n^mcp__bitrix24__(task_(time_add|time_update|comment_add|comment_file|complete|stage_set|deadline_set)|chat_message_add)\nSet-Content|Out-File|Remove-Item|Move-Item|Rename-Item|New-Item|Copy-Item\n\\b(git\\s+(commit|reset|checkout|merge|rebase|stash))\\b",
+      "help": "Додається до забороненого завжди, коли профіль контуру - читання (там також вимкнені Write, Edit, NotebookEdit)"
+    },
+    {
+      "key": "task_root",
+      "title": "Тека тимчасових файлів задач",
+      "type": "string",
+      "default": "D:\\DEV2\\Task",
+      "help": "Кожна задача - своя тека <тека>\\<номер задачі> (сесія без задачі - session-<id>): там агент тримає тимчасові файли, вона ж його TEMP/TMP; запис туди підсистема дозволів не питає. Теку створює ранер"
+    },
+    {
+      "key": "scratch_roots",
+      "title": "Тимчасові теки агентів (запис без питання)",
+      "type": "text",
+      "default": "",
+      "help": "По рядку. TEMP користувача ранера додається сам. Запис у ці теки (heredoc, перенаправлення, mkdir, Write) підсистема дозволів не питає; скрипти звідти перевіряє за їхнім текстом"
+    },
+    {
+      "key": "auto_allow",
+      "title": "Схвалювати без питання (regex назви інструмента)",
+      "type": "text",
+      "default": "^(Read|Glob|Grep|LS|TodoWrite|WebSearch|WebFetch|Task.*|Skill|ToolSearch)$\n^mcp__edt__(get_|list_|read_|search_|find_|go_to_|validate_)",
+      "help": "Решту викликів (Bash, PowerShell, запис файлів, інші MCP) схвалює людина в сесії, якщо режим не «Приймати правки» для правок у робочій теці"
+    },
+    {
+      "key": "max_parallel",
+      "title": "Сесій одночасно",
+      "type": "number",
+      "default": 2
+    },
+    {
+      "key": "max_turns",
+      "title": "Кроків агента в одному повідомленні",
+      "type": "number",
+      "default": 80
+    },
+    {
+      "key": "auto_resume",
+      "title": "Продовжувати після відновлення ліміту",
+      "type": "boolean",
+      "default": true,
+      "help": "Хід, зупинений лімітом Claude, продовжується сам після скидання ліміту (повідомлення «Продовж роботу…»)"
+    },
+    {
+      "key": "approval_timeout_min",
+      "title": "Чекати схвалення (хв)",
+      "type": "number",
+      "default": 60,
+      "help": "Без рішення за цей час виклик відхиляється"
+    },
+    {
+      "key": "timezone",
+      "title": "Часовий пояс чернеток часу",
+      "type": "string",
+      "default": "Europe/Kyiv"
+    }
+  ]
+}

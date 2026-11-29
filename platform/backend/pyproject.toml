@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aftertime-platform"
-version = "1.2.2"
+version = "1.28.0"
 description = "Physical world model, simulation and planning API"
 requires-python = ">=3.13"
 dependencies = [
@@ -13,6 +13,7 @@ dependencies = [
   "httpx==0.28.1",
   "psycopg[binary]==3.2.10",
   "pydantic-settings==2.10.1",
+  "pyyaml==6.0.2",
   "redis==6.4.0",
   "sqlalchemy==2.0.43",
   "uvicorn[standard]==0.35.0",

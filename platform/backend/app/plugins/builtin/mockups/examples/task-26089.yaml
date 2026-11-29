@@ -1,0 +1,336 @@
+# Макет задачі Bitrix24 #26089 «[CHANGE]: Вдосконалення обізнаності працівників про поточні залишки спорядження на складі».
+# Форма 1 - реальна РМОП з EDT + кнопки «Склад»; форма 2 - нове вікно «Склад». Дані - тестові (3 клієнти, один без антропометрії).
+forms:
+  - id: rmop
+    title: Робоче місце оператора прокату
+    source: DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Forms.ФормаВыдачиВПрокат
+    changes:
+      - add: {name: КомандаСклад, kind: button, title: Склад, command: КомандаСклад,
+              on: {click: [{set: {mode: all, client: ivan, cell: null}}, {open: sklad}]}}
+        to: Кнопки
+        after: КомандаДашборд
+      - add: {name: ОткрытьСклад_Стол1, kind: button, title: Склад, command: КомандаСкладСтол1,
+              on: {click: [{set: {mode: order, client: ivan, cell: null}}, {open: sklad}]}}
+        to: Активация1
+      - add: {name: ОткрытьСклад_Стол2, kind: button, title: Склад, command: КомандаСкладСтол2,
+              on: {click: [{set: {mode: order, client: olena, cell: null}}, {open: sklad}]}}
+        to: Активировать2
+      - add: {name: ОткрытьСклад_Стол3, kind: button, title: Склад, command: КомандаСкладСтол3,
+              on: {click: [{set: {mode: order, client: petro, cell: null}}, {open: sklad}]}}
+        to: Активировать3
+    mock:
+      СкладВыдачи: {value: Прокат №01-3}
+      РабочееМесто: {value: Стійка 2}
+      ЗаказСнаряжения_Стол1: {value: "Замовлення 000154 від 01.12.2026"}
+      Контрагент_Стол1: {value: Іваненко Іван}
+      Био_Вес_Стол1: {value: 80}
+      Био_Рост_Стол1: {value: 178}
+      Био_Обувь_Стол1: {value: 27.5}
+      ЗаказСнаряжения_Стол2: {value: "Замовлення 000154 від 01.12.2026"}
+      Контрагент_Стол2: {value: Олена Ковальчук}
+      Био_Вес_Стол2: {value: 56}
+      Био_Рост_Стол2: {value: 166}
+      Био_Обувь_Стол2: {value: 24}
+      ЗаказСнаряжения_Стол3: {value: "Замовлення 000154 від 01.12.2026"}
+      Контрагент_Стол3: {value: Петро Мельник}
+
+  - id: sklad
+    title: "= state.mode == 'order' ? 'Склад - під замовлення № ' + data.order : 'Склад - весь склад'"
+    implementation: DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Forms.ФормаСклада
+    elements:
+      - name: Верх
+        kind: group
+        grouping: alwaysHorizontal
+        children:
+          - name: Режим
+            kind: field
+            field: radio
+            look: tumbler
+            title: Режим
+            bind: mode
+            options:
+              - {value: order, title: "= 'Під замовлення (' + data.order + ')'"}
+              - {value: all, title: Весь склад}
+            on: {change: [{set: {cell: null}}]}
+          - {name: Оновить, kind: button, title: Оновити, command: Оновить,
+             on: {click: [{message: "Залишки оновлено"}]}}
+      - name: Клиенты
+        kind: field
+        field: radio
+        look: chips
+        title: Клієнти
+        bind: client
+        show: "state.mode == 'order' && len(data.clients) > 1"
+        options: "= data.clients"
+        on: {change: [{set: {cell: null}}]}
+      - name: ПараметрыКлиента
+        kind: decoration
+        show: "state.mode == 'order'"
+        value: "= find(data.clients, 'value', state.client).params"
+      - name: ГруппаОсновная
+        kind: group
+        grouping: alwaysHorizontal
+        children:
+          - name: Страницы
+            kind: pages
+            children:
+              - name: СтраницаЛыжи
+                kind: page
+                title: Лижі
+                children:
+                  - name: Жесткость
+                    kind: field
+                    field: radio
+                    look: tumbler
+                    title: Жорсткість
+                    bind: stiff
+                    options: [{value: all, title: Всі}, {value: soft, title: М'які}, {value: mid, title: Середні}, {value: hard, title: Жорсткі}]
+                  - name: ЛыжиМатрица
+                    kind: table
+                    look: matrix
+                    rows: "data.skis[state.stiff]"
+                    columns: [{name: size, title: Ростовка}, {name: P, title: P}, {name: A, title: A}, {name: B, title: B}, {name: C, title: C}, {name: D1, title: D1}, {name: D2, title: D2}]
+                    appearance: &matrix
+                      - {when: "col == 'size'", style: head}
+                      - {when: "col != 'size' && value == 0", style: gray}
+                      - {when: "col != 'size' && value >= 1 && value <= 5", style: yellow}
+                      - {when: "col != 'size' && value >= 6", style: green}
+                      - {when: "state.mode == 'order' && includes(data.rec[state.client].ski, 'ski|' + row.size + '|' + col)", style: accent}
+                      - {when: "state.mode == 'order' && includes(data.rec[state.client].skiNear, 'ski|' + row.size + '|' + col)", style: near}
+                      - {when: "state.mode == 'order' && data.demand['ski|' + row.size + '|' + col] > value", style: red, badge: "= 'Треба ' + data.demand['ski|' + row.size + '|' + col] + '!'"}
+                    on: {cellClick: [{set: {cell: "= col == 'size' ? null : 'ski|' + row.size + '|' + col", cellTitle: "= 'Лижі ' + row.size + ' см, категорія ' + col"}}]}
+              - name: СтраницаСноуборды
+                kind: page
+                title: Сноуборди
+                children:
+                  - name: СноубордыМатрица
+                    kind: table
+                    look: matrix
+                    rows: "data.boards"
+                    columns: [{name: size, title: Ростовка}, {name: P, title: P}, {name: A, title: A}, {name: B, title: B}, {name: C, title: C}, {name: D1, title: D1}, {name: D2, title: D2}]
+                    appearance:
+                      - {when: "col == 'size'", style: head}
+                      - {when: "col != 'size' && value == 0", style: gray}
+                      - {when: "col != 'size' && value >= 1 && value <= 5", style: yellow}
+                      - {when: "col != 'size' && value >= 6", style: green}
+                    on: {cellClick: [{set: {cell: "= col == 'size' ? null : 'board|' + row.size + '|' + col", cellTitle: "= 'Сноуборд ' + row.size + ' см, ' + col"}}]}
+              - name: СтраницаБотинкиЛыжные
+                kind: page
+                title: Черевики лижні
+                children:
+                  - &tiles
+                    name: БотинкиЛыжныеПлитки
+                    kind: table
+                    look: tiles
+                    rows: "data.skiBoots"
+                    columns: [{name: size, title: Розмір}, {name: n, title: Вільно}]
+                    appearance:
+                      - {when: "col == 'n' && value == 0", style: gray}
+                      - {when: "col == 'n' && value >= 1 && value <= 5", style: yellow}
+                      - {when: "col == 'n' && value >= 6", style: green}
+                      - {when: "state.mode == 'order' && includes(data.rec[state.client].skiBoots, row.size)", style: accent}
+                    on: {cellClick: [{set: {cell: "= 'skiBoots|' + row.size", cellTitle: "= 'Черевики лижні ' + row.size"}}]}
+              - name: СтраницаБотинкиСноуборд
+                kind: page
+                title: Черевики сноубордні
+                children:
+                  - {<<: *tiles, name: БотинкиСноубордПлитки, rows: "data.boardBoots",
+                     on: {cellClick: [{set: {cell: "= 'boardBoots|' + row.size", cellTitle: "= 'Черевики сноубордні ' + row.size"}}]}}
+              - name: СтраницаШлемы
+                kind: page
+                title: Шоломи
+                children:
+                  - name: ШлемыПлитки
+                    kind: table
+                    look: tiles
+                    rows: "data.helmets"
+                    columns: [{name: size, title: Обхват}, {name: n, title: Вільно}]
+                    appearance:
+                      - {when: "col == 'n' && value == 0", style: gray}
+                      - {when: "col == 'n' && value >= 1 && value <= 5", style: yellow}
+                      - {when: "col == 'n' && value >= 6", style: green}
+                      - {when: "state.mode == 'order' && includes(data.rec[state.client].helmet, row.size)", style: accent}
+                      - {when: "col == 'n' && state.mode == 'order' && data.demand['helmet|' + row.size] > value", style: red, badge: "= 'Треба ' + data.demand['helmet|' + row.size] + '!'"}
+                      - {when: "col == 'n' && state.mode == 'order' && data.demand['helmet|' + row.size] >= 2 && data.demand['helmet|' + row.size] <= value", style: blue, badge: "= 'Групі: ' + data.demand['helmet|' + row.size]"}
+                    on: {cellClick: [{set: {cell: "= 'helmet|' + row.size", cellTitle: "= 'Шолом ' + row.size"}}]}
+              - name: СтраницаПалки
+                kind: page
+                title: Палиці
+                children:
+                  - {<<: *tiles, name: ПалкиПлитки, rows: "data.poles", columns: [{name: size, title: Довжина}, {name: n, title: Вільно}],
+                     on: {cellClick: [{set: {cell: "= 'poles|' + row.size", cellTitle: "= 'Палиці ' + row.size + ' см'"}}]}}
+              - name: СтраницаОчки
+                kind: page
+                title: Окуляри
+                children:
+                  - name: ОчкиКарточки
+                    kind: table
+                    look: cards
+                    rows: "data.goggles"
+                    columns: [{name: size, title: Вид}, {name: n, title: Вільно}]
+                    appearance:
+                      - {when: "col == 'n' && value == 0", style: gray}
+                      - {when: "col == 'n' && value >= 1 && value <= 5", style: yellow}
+                      - {when: "col == 'n' && value >= 6", style: green}
+                      - {when: "col == 'n' && state.mode == 'order' && data.demand['goggles|' + row.size] >= 2 && data.demand['goggles|' + row.size] <= value", style: blue, badge: "= 'Групі: ' + data.demand['goggles|' + row.size]"}
+                    on: {cellClick: [{set: {cell: "= 'goggles|' + row.size", cellTitle: "= 'Окуляри ' + row.size"}}]}
+          - name: ПраваяПанель
+            kind: group
+            grouping: vertical
+            look: strong
+            width: 34
+            show: "state.cell != null"
+            children:
+              - {name: ПраваяПанельЗаголовок, kind: decoration, value: "= state.cellTitle"}
+              - name: Претенденты
+                kind: decoration
+                show: "len(data.claim[state.cell]) > 1 && state.mode == 'order'"
+                value: "= 'Претендують: ' + join(data.claim[state.cell], ', ')"
+                appearance: [{style: red}]
+              - name: Единицы
+                kind: table
+                rows: "data.units[state.cell]"
+                columns: [{name: model, title: Модель}, {name: barcode, title: Штрихкод}, {name: note, title: Жорсткість / примітка}]
+              - {name: Забронировать, kind: button, title: Забронювати (наступний етап), visible: false}
+
+state:
+  mode: order
+  client: ivan
+  stiff: all
+  cell: null
+  cellTitle: ""
+
+data:
+  order: "000154"
+  clients:
+    - {value: ivan, title: Іваненко Іван, style: red, badge: "●", params: "Іваненко Іван: зріст 178, вага 80, взуття 27.5 · рекомендовано: лижі 170 C, черевики 27.5, шолом M, палиці 125"}
+    - {value: olena, title: Олена Ковальчук, style: red, badge: "●", params: "Олена Ковальчук: зріст 166, вага 56, взуття 24 · рекомендовано: лижі 150 B, черевики 24, шолом M, палиці 115"}
+    - {value: petro, title: Петро Мельник · Немає даних, style: gray, badge: "●", params: "Петро Мельник: антропометрію не заповнено - Немає даних"}
+  rec:
+    ivan: {ski: ["ski|170|C"], skiNear: ["ski|160|C", "ski|180|C", "ski|170|B", "ski|170|D1"], skiBoots: ["27.5"], helmet: [M]}
+    olena: {ski: ["ski|150|B"], skiNear: ["ski|140|B", "ski|160|B", "ski|150|A", "ski|150|C"], skiBoots: ["24"], helmet: [M]}
+    petro: {}
+  demand: {"helmet|M": 2, "goggles|Дорослі": 2}
+  claim: {"helmet|M": [Іваненко Іван, Олена Ковальчук]}
+  skis:
+    all:
+      - {size: 140, P: 0, A: 4, B: 7, C: 2, D1: 0, D2: 0}
+      - {size: 150, P: 1, A: 6, B: 3, C: 8, D1: 2, D2: 0}
+      - {size: 160, P: 0, A: 9, B: 12, C: 6, D1: 4, D2: 1}
+      - {size: 170, P: 0, A: 3, B: 10, C: 2, D1: 6, D2: 2}
+      - {size: 180, P: 0, A: 0, B: 4, C: 7, D1: 3, D2: 0}
+    soft:
+      - {size: 140, P: 0, A: 4, B: 3, C: 0, D1: 0, D2: 0}
+      - {size: 150, P: 1, A: 6, B: 1, C: 2, D1: 0, D2: 0}
+      - {size: 160, P: 0, A: 7, B: 5, C: 1, D1: 0, D2: 0}
+      - {size: 170, P: 0, A: 3, B: 4, C: 0, D1: 1, D2: 0}
+      - {size: 180, P: 0, A: 0, B: 2, C: 2, D1: 0, D2: 0}
+    mid:
+      - {size: 140, P: 0, A: 0, B: 4, C: 2, D1: 0, D2: 0}
+      - {size: 150, P: 0, A: 0, B: 2, C: 5, D1: 1, D2: 0}
+      - {size: 160, P: 0, A: 2, B: 6, C: 4, D1: 2, D2: 0}
+      - {size: 170, P: 0, A: 0, B: 5, C: 2, D1: 3, D2: 1}
+      - {size: 180, P: 0, A: 0, B: 2, C: 4, D1: 1, D2: 0}
+    hard:
+      - {size: 140, P: 0, A: 0, B: 0, C: 0, D1: 0, D2: 0}
+      - {size: 150, P: 0, A: 0, B: 0, C: 1, D1: 1, D2: 0}
+      - {size: 160, P: 0, A: 0, B: 1, C: 1, D1: 2, D2: 1}
+      - {size: 170, P: 0, A: 0, B: 1, C: 0, D1: 2, D2: 1}
+      - {size: 180, P: 0, A: 0, B: 0, C: 1, D1: 2, D2: 0}
+  boards:
+    - {size: 140, P: 0, A: 2, B: 3, C: 1, D1: 0, D2: 0}
+    - {size: 150, P: 0, A: 5, B: 7, C: 3, D1: 1, D2: 0}
+    - {size: 155, P: 1, A: 4, B: 6, C: 2, D1: 0, D2: 0}
+    - {size: 160, P: 0, A: 0, B: 3, C: 6, D1: 2, D2: 1}
+  skiBoots: [{size: "23", n: 4}, {size: "24", n: 6}, {size: "25.5", n: 9}, {size: "26.5", n: 3}, {size: "27.5", n: 2}, {size: "28.5", n: 0}, {size: "29.5", n: 7}]
+  boardBoots: [{size: "24", n: 3}, {size: "25", n: 5}, {size: "26", n: 8}, {size: "27", n: 0}, {size: "28", n: 6}]
+  helmets: [{size: XS, n: 6}, {size: S, n: 3}, {size: M, n: 1}, {size: L, n: 9}, {size: XL, n: 0}]
+  poles: [{size: "105", n: 6}, {size: "115", n: 4}, {size: "120", n: 7}, {size: "125", n: 2}, {size: "130", n: 0}]
+  goggles: [{size: Дорослі, n: 14}, {size: Дитячі, n: 3}]
+  units:
+    "ski|170|C":
+      - {model: Rossignol Experience 76, barcode: "200400170311", note: середня}
+      - {model: Atomic Redster X5, barcode: "200400170342", note: жорстка}
+    "ski|150|B":
+      - {model: Head Kore 87, barcode: "200400150201", note: м'яка}
+      - {model: Rossignol Bandit, barcode: "200400150219", note: середня}
+      - {model: Elan Ripstick 88, barcode: "200400150233", note: середня}
+    "helmet|M":
+      - {model: Uvex Wanted, barcode: "300100000514", note: обхват 55-59}
+    "skiBoots|27.5":
+      - {model: Salomon S/Pro 90, barcode: "400200275011", note: flex 90}
+      - {model: Atomic Hawx 80, barcode: "400200275027", note: flex 80}
+    "goggles|Дорослі":
+      - {model: Uvex g.gl 3000, barcode: "500100000031", note: S2}
+      - {model: Oakley Line Miner, barcode: "500100000048", note: S1}
+
+scenarios:
+  - name: "РМОП: кнопка «Склад» відкриває весь склад"
+    steps:
+      - open: rmop
+      - expect: "visible('КомандаСклад') && text('КомандаСклад') == 'Склад'"
+      - click: КомандаСклад
+      - expect: "form == 'sklad' && state.mode == 'all'"
+      - expect: "!visible('Клиенты') && !visible('ПараметрыКлиента')"
+  - name: "1. Відкриття із замовлення: підсвічено потрібні й сусідні позиції"
+    steps:
+      - open: rmop
+      - click: ОткрытьСклад_Стол1
+      - expect: "form == 'sklad' && state.mode == 'order' && visible('Клиенты')"
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 170', 'C').styles, 'accent')"
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 160', 'C').styles, 'near')"
+      - expect: "includes(text('ПараметрыКлиента'), 'лижі 170 C')"
+  - name: "1. «Весь склад» знімає клієнтську підсвітку в один дотик"
+    steps:
+      - open: sklad
+      - select: {element: Режим, value: all}
+      - expect: "!includes(cell('ЛыжиМатрица', 'row.size == 170', 'C').styles, 'accent')"
+      - expect: "!visible('Клиенты')"
+  - name: "1. Оновити підтягує залишки без закриття вікна"
+    steps:
+      - open: sklad
+      - click: Оновить
+      - expect: "form == 'sklad' && message == 'Залишки оновлено'"
+  - name: "3. Групове перемикання: підсвітка змінюється за клієнтом"
+    steps:
+      - open: sklad
+      - select: {element: Клиенты, value: olena}
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 150', 'B').styles, 'accent')"
+      - expect: "!includes(cell('ЛыжиМатрица', 'row.size == 170', 'C').styles, 'accent')"
+  - name: "4. Конфлікт залишку: двом потрібен шолом M, вільний 1"
+    steps:
+      - open: sklad
+      - expect: "includes(cell('ШлемыПлитки', \"row.size == 'M'\", 'n').styles, 'red') && cell('ШлемыПлитки', \"row.size == 'M'\", 'n').badge == 'Треба 2!'"
+      - expect: "find(data.clients, 'value', 'ivan').style == 'red' && find(data.clients, 'value', 'olena').style == 'red'"
+      - click: {table: ШлемыПлитки, row: "row.size == 'M'", col: n}
+      - expect: "visible('ПраваяПанель') && visible('Претенденты') && includes(text('Претенденты'), 'Олена Ковальчук')"
+  - name: "6. Попит групи 2+ і залишку вистачає - синій бейдж «Групі: 2»"
+    steps:
+      - open: sklad
+      - expect: "includes(cell('ОчкиКарточки', \"row.size == 'Дорослі'\", 'n').styles, 'blue') && cell('ОчкиКарточки', \"row.size == 'Дорослі'\", 'n').badge == 'Групі: 2'"
+  - name: "5/7. Клієнт без антропометрії: «Немає даних», чиста матриця"
+    steps:
+      - open: sklad
+      - select: {element: Клиенты, value: petro}
+      - expect: "includes(text('ПараметрыКлиента'), 'Немає даних')"
+      - expect: "!includes(cell('ЛыжиМатрица', 'row.size == 170', 'C').styles, 'accent') && !includes(cell('ЛыжиМатрица', 'row.size == 150', 'B').styles, 'accent')"
+      - expect: "find(data.clients, 'value', 'petro').style == 'gray'"
+  - name: "2. Права панель: перелік вільних одиниць клітинки"
+    steps:
+      - open: sklad
+      - click: {table: ЛыжиМатрица, row: "row.size == 170", col: C}
+      - expect: "visible('ПраваяПанель') && rows('Единицы') == 2"
+      - expect: "cell('Единицы', 0, 'barcode').text == '200400170311'"
+  - name: "Категорії P-D2 лише для лиж і сноубордів; фільтр жорсткості для лиж"
+    steps:
+      - open: sklad
+      - expect: "visible('Жесткость') && cell('ЛыжиМатрица', 0, 'D2') != null && cell('ШлемыПлитки', 0, 'D2').text == ''"
+      - select: {element: Жесткость, value: hard}
+      - expect: "cell('ЛыжиМатрица', 'row.size == 170', 'C').text == '0' && includes(cell('ЛыжиМатрица', 'row.size == 170', 'C').styles, 'gray')"
+  - name: "Світлофор: 0 - сірий, 2-4 - жовтий, 6+ - зелений"
+    steps:
+      - open: sklad
+      - select: {element: Режим, value: all}
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 140', 'P').styles, 'gray')"
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 140', 'A').styles, 'yellow')"
+      - expect: "includes(cell('ЛыжиМатрица', 'row.size == 140', 'B').styles, 'green')"

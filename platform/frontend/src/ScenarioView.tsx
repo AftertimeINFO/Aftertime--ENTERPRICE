@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, type Row } from "./api";
+import { SLOW_MS, blockTime, formatDuration, lineTimes, lineTitle, type LineTime } from "./stepTime";
 
 /**
  * The Vanessa scenario of a test, kept in Aftertime (env_ai_dev#28): Aftertime is its source, the bridge writes the
@@ -34,6 +35,24 @@ export function ScenarioView({ testId, resultId, runId, script, onError }: { tes
     ? statusesFromEvents(scenario.blocks || [], events.steps)
     : matchSteps(scenario?.blocks || [], steps), [scenario, steps, events]);
 
+  // Aftertime 1.15.0 (B24 26027): how long every line takes - the latest run and the spread over recent runs of this version
+  const [durations, setDurations] = useState<Row | null>(null);
+  useEffect(() => {
+    setDurations(null);
+    // this scenario version when it has runs, else the version of the newest run with steps
+    if (scenario?.version) api.stepDurations(testId, scenario.version)
+      .then((item) => item.runs?.length ? item : api.stepDurations(testId))
+      .then(setDurations).catch(() => {});
+  }, [testId, scenario?.version, runId]);
+  const times = useMemo(() => {
+    const blocks = scenario?.blocks || [];
+    const lines: Row[] = durations?.lines || [];
+    if (!durations || durations.scenario_version === scenario?.version) return lineTimes(blocks, lines as never);
+    // another scenario version: a line finds its time by the step text (the same alignment as the report statuses)
+    const aligned = matchSteps(blocks, lines.map((item, index) => ({ name: item.text || "", status: String(index) })));
+    return aligned.map((index) => (index === undefined ? undefined : lines[Number(index)] as LineTime));
+  }, [scenario, durations]);
+
   // ski_hire/DEV/e2e#12: a Playwright test has no .feature; its scenario is the test of the spec (read-only here)
   if (missing && script?.kind === "playwright") return <PlaywrightScenario script={script} steps={steps} resultId={resultId} />;
   if (missing) return <div className="scenario-empty">
@@ -58,15 +77,19 @@ export function ScenarioView({ testId, resultId, runId, script, onError }: { tes
       Версія {scenario.version} · {scenario.source === "stand" ? "імпорт зі стенда" : "змінено в Aftertime"} · {new Date(scenario.created_at).toLocaleString("uk-UA")} · файл <code>{scenario.feature}</code>
       {events && events.scenario_version === scenario.version ? " · статуси - з кроків останнього прогону (події машини під тестом)"
         : resultId ? " · статуси - з останнього результату" : " · результату ще немає"}
+      {durations?.runs?.length ? ` · час кроків - останній прогін${durations.scenario_version !== scenario.version ? ` версії ${durations.scenario_version} (кроки зіставлено за текстом)` : ""} (наведіть на час: розкид за ${durations.runs.length} прогонів)` : ""}
     </p>
     {scenario.blocks.map((block: Row, index: number) => {
       const first = line;
       line += block.steps.length;
       const own = statuses.slice(first, line);
+      const ownTimes = times.slice(first, line);
+      const total = blockTime(ownTimes);
       const failed = own.includes("failed") || own.includes("broken");
       return <section key={index} className={`scenario-block${failed ? " failed" : ""}`}>
         <header>
           <b>{block.title}</b>{block.phase && <span className="chip">{block.phase}</span>}
+          {total != null && <span className="step-time block" title="Час фази в останньому прогоні (сума кроків)">{formatDuration(total)}</span>}
           {editing !== index && <button disabled={busy || editing !== null} onClick={() => { setEditing(index); setDraft(block.steps.join("\n")); }}>Змінити кроки</button>}
         </header>
         {editing === index
@@ -77,8 +100,11 @@ export function ScenarioView({ testId, resultId, runId, script, onError }: { tes
           : <ol className="scenario-steps">{block.steps.map((text: string, offset: number) => {
             const status = own[offset];
             const comment = text.trim().startsWith("#");
+            const time: LineTime | undefined = ownTimes[offset];
             return <li key={offset} className={comment ? "comment" : status || ""} title={status ? `Останній результат: ${status}` : undefined}>
               {!comment && <i className={`dot ${status || "none"}`} />}<code>{text.replace(/^ {4}/, "") || " "}</code>
+              {time?.last_ms != null && <span className={`step-time${time.last_ms >= SLOW_MS ? " slow" : ""}`} title={lineTitle(time)}>
+                {formatDuration(time.last_ms)}{time.passes_last > 1 ? ` ×${time.passes_last}` : ""}</span>}
             </li>;
           })}</ol>}
       </section>;

@@ -50,6 +50,10 @@ services:
       - ${AFTERTIME_STAND_DIR:-./stand.example}:/stand
       # Model packs: every sub-directory with aftertime-pack.json (the example pack by default).
       - ${AFTERTIME_PACKS_DIR:-./packs.example}:/packs:ro
+      # 1.11.0: documentation read as an Obsidian vault (plugin «Документація»); Aftertime's own docs by default.
+      - ${AFTERTIME_VAULT_DIR:-./docs}:/vault:ro
+      # 1.28.0: the EDT workspace (read-only) - layout and pictures of the real forms for the mockups (plugin «Макети»)
+      - ${AFTERTIME_EDT_WORKSPACE:-./edt.example}:/edt:ro
       # Attachments of imported test reports (screenshots, videos, logs).
       - reports_data:/data/reports
     command: ["/app/docker-entrypoint.sh", "api"]

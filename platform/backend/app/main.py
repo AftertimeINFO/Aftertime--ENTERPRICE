@@ -5,19 +5,25 @@ from sqlalchemy import text
 from app.api.routes import router
 from app.api.agent import router as agent_router
 from app.api.e2e import router as e2e_router
+from app.api.environments import recover_interrupted_runs
+from app.api.environments import router as environments_router
 from app.api.model_lab import router as model_lab_router
 from app.api.packs import router as packs_router
+from app.api.pipelines import router as pipelines_router
+from app.api.pipelines import start_monitor as start_gitlab_monitor
 from app.api.packs import settings_router
 from app.api.reports import router as reports_router
 from app.api.stand import router as stand_router
 from app.api.test_scenarios import router as test_scenarios_router
 from app.api.tests import router as tests_router
+from app.api.vm_files import router as vm_files_router
 from app.config import settings
+from app.plugins import install as install_plugins
 from app.db import engine
 
 app = FastAPI(
     title="Aftertime Platform API",
-    version="1.2.2",
+    version="1.28.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(
@@ -37,6 +43,17 @@ app.include_router(tests_router)
 app.include_router(test_scenarios_router)
 app.include_router(stand_router)
 app.include_router(agent_router)
+app.include_router(environments_router)
+app.include_router(pipelines_router)
+app.include_router(vm_files_router)
+# 1.9.0: plugins (developer interface, docs/developer-portal.md) - core API and every plugin's router
+install_plugins(app, app.version)
+
+
+@app.on_event("startup")
+def _recover_api_runs() -> None:
+    recover_interrupted_runs()
+    start_gitlab_monitor()
 
 
 @app.get("/health")

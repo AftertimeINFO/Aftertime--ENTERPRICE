@@ -4,17 +4,44 @@ export type PortContract = { key: string; name: string; direction: "input" | "ou
 export type Observable = { address: string; scope: "component" | "port" | "connection" | "system"; target_id: string; target_key: string; target_name: string; metric_key: string; name: string; unit: string; value_type: string; path: string; recording: string; aggregation: string };
 import type { EventAction, EventProgram } from "./eventDesigner";
 export type Workspace = { project: Row; projects: Row[]; version: Row; models: Row[]; components: (Row & { ports: PortContract[] })[]; nodes: Row[]; edges: Row[]; scenarios: Row[]; resources: Row[]; runs: Row[]; scripts: Row[]; workflows: Row[]; metrics: Row[]; dashboards: Row[]; monitors: Row[]; event_types: Row[]; event_programs: EventProgram[]; observables: Observable[] };
+// 1.28.0: while Aftertime is updated (API restarted) the proxy answers 502/503/504 or the connection fails. Reading
+// requests wait for it quietly (up to UPDATE_WAIT_MS); a change is not repeated (it may have reached the API) and says so.
+const RESTARTING = new Set([502, 503, 504]);
+const UPDATE_WAIT_MS = 90_000;
+const UPDATING = "Aftertime оновлюється або перезапускається (API тимчасово недоступний).";
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export async function request<T>(path: string, init?: RequestInit, timeoutMs = 20_000): Promise<T> {
-  const timeout = AbortSignal.timeout(timeoutMs);
-  let response: Response;
-  try {
-    response = await fetch(`${API}${path}`, { ...init, signal: init?.signal || timeout, headers: { "Content-Type": "application/json", ...init?.headers } });
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "TimeoutError") throw new Error("Сервер не відповів за 20 секунд. Перевірте стан API/worker.");
-    throw error;
+  const method = String(init?.method || "GET").toUpperCase();
+  const reading = method === "GET" || method === "HEAD";
+  const deadline = Date.now() + UPDATE_WAIT_MS;
+  for (let pause = 1000; ; pause = Math.min(pause * 2, 8000)) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(`${API}${path}`, { ...init, signal: init?.signal || timeout, headers: { "Content-Type": "application/json", ...init?.headers } });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "TimeoutError") throw new Error("Сервер не відповів за 20 секунд. Перевірте стан API/worker.");
+      if (error instanceof TypeError && !init?.signal?.aborted) {  // the connection failed: the API is not up yet
+        if (reading && Date.now() + pause < deadline) { await sleep(pause); continue; }
+        throw new Error(`${UPDATING} ${reading ? "Оновіть сторінку за хвилину." : "Дію не виконано - повторіть за хвилину."}`);
+      }
+      throw error;
+    }
+    if (RESTARTING.has(response.status)) {
+      if (reading && Date.now() + pause < deadline) { await sleep(pause); continue; }
+      const body = await response.text();
+      if (!body.trim().startsWith("{")) throw new Error(`${UPDATING} ${reading ? "Оновіть сторінку за хвилину." : "Дію, можливо, не виконано - перевірте й повторіть за хвилину."} (${response.status})`);
+      return finish<T>(response, body);
+    }
+    return finish<T>(response);
   }
+}
+
+async function finish<T>(response: Response, known?: string): Promise<T> {
   if (!response.ok) {
-    const text = await response.text();
+    const text = known ?? await response.text();
+    if (/^\s*<(!doctype|html)/i.test(text)) throw new Error(`Помилка сервера ${response.status} ${response.statusText || ""}`.trim());
     let payload: any;
     try { payload = JSON.parse(text); } catch { payload = null; }
     const detail = payload?.detail;
@@ -84,6 +111,9 @@ export const api = {
   createAgent: (name: string) => request<Row>("/lab/agents", { method: "POST", body: JSON.stringify({ name }) }),
   revokeAgent: (id: string) => request<Row>(`/lab/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
   runSteps: (id: string) => request<Row>(`/lab/e2e-runs/${encodeURIComponent(id)}/steps`),
+  // Aftertime 1.15.0 (B24 26027): time of every scenario line over the latest runs of one scenario version
+  stepDurations: (testId: string, version?: number) =>
+    request<Row>(`/lab/tests/${encodeURIComponent(testId)}/step-durations${version ? `?version=${version}` : ""}`),
   testScenario: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario`),
   saveTestScenario: (id: string, body: Row) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario`, json("PUT", body)),
   importTestScenario: (id: string) => request<Row>(`/lab/tests/${encodeURIComponent(id)}/scenario/import-stand`, json("POST")),
@@ -94,6 +124,9 @@ export const api = {
   centerState: () => request<Row>("/lab/center/state"),
   centerRuns: () => request<Row[]>("/lab/center/runs"),
   startCenterRun: (body: Row) => request<Row>("/lab/center/runs", json("POST", body)),
+  // Aftertime 1.7.0: files of the machine under test, read by its agent (the API cannot reach the VM)
+  requestVmFile: (kind: "list" | "read", path: string) => request<Row>("/lab/vm-files", json("POST", { kind, path })),
+  vmFile: (id: string) => request<Row>(`/lab/vm-files/${id}`),
   reportAttachmentUrl: (source: string) => `${API}/lab/reports/attachments/${encodeURIComponent(source)}`,
   createWorkflow: (body: Row) => request<Row>("/lab/workflows", json("POST", body)),
   updateWorkflow: (version: string, body: Row) => request<Row>(`/lab/workflows/${version}`, json("PATCH", body)),
@@ -148,4 +181,50 @@ export const api = {
   completeWorkflowTask: (run: string, token: string, body: Row = {}) => request<Row>(`/lab/runs/${run}/workflow-tasks/${token}/complete`, json("POST", body)),
   userCommand: (id: string, body: Row) => request<Row>(`/lab/runs/${id}/user-commands`, json("POST", body)),
   testScript: (id: string, body: Row) => request<Row>(`/lab/scripts/versions/${id}/test`, json("POST", body)),
+  // Contours (C4 model, entry points http/https) and API tests from templates, without video
+  environments: () => request<Row[]>("/lab/environments"),
+  environment: (id: string) => request<Row>(`/lab/environments/${encodeURIComponent(id)}`),
+  createEnvironment: (body: Row) => request<Row>("/lab/environments", json("POST", body)),
+  saveEnvironment: (id: string, body: Row) => request<Row>(`/lab/environments/${encodeURIComponent(id)}`, json("PUT", body)),
+  environmentVersions: (id: string) => request<Row[]>(`/lab/environments/${encodeURIComponent(id)}/versions`),
+  environmentVersion: (id: string) => request<Row>(`/lab/environment-versions/${id}`),
+  // CI/CD pipelines: .gitlab-ci.yml of the stand, local runs by the bridge, GitLab status and sync
+  pipelineDefinition: () => request<Row>("/lab/pipelines/definition"),
+  pipelinePlan: (event: string, variables: Row = {}) => request<Row>("/lab/pipelines/plan", json("POST", { event, variables })),
+  startPipelineRun: (body: Row) => request<Row>("/lab/pipelines/runs", json("POST", body)),
+  pipelineRuns: (source?: string) => request<Row[]>(`/lab/pipelines/runs${source ? `?source=${source}` : ""}`),
+  pipelineRun: (id: string) => request<Row>(`/lab/pipelines/runs/${id}`),
+  cancelPipelineRun: (id: string) => request<Row>(`/lab/pipelines/runs/${id}/cancel`, json("POST")),
+  pushPipelineRun: (id: string, sha: string) => request<Row>(`/lab/pipelines/runs/${id}/push`, json("POST", { sha }), 120_000),
+  pipelineJob: (id: string) => request<Row>(`/lab/pipelines/jobs/${id}`),
+  playPipelineJob: (id: string) => request<Row>(`/lab/pipelines/jobs/${id}/play`, json("POST")),
+  cancelPipelineJob: (id: string) => request<Row>(`/lab/pipelines/jobs/${id}/cancel`, json("POST")),
+  gitlabStatus: () => request<Row>("/lab/gitlab/status"),
+  gitlabCheck: () => request<Row>("/lab/gitlab/check", json("POST"), 30_000),
+  gitlabSync: () => request<Row>("/lab/gitlab/sync", json("POST"), 120_000),
+  environmentDslUrl: (id: string) => `${API}/lab/environments/${encodeURIComponent(id)}/c4.dsl`,
+  importConfig: (force = false) => request<Row>("/lab/environments/import-config", json("POST", { force })),
+  secrets: () => request<Row[]>("/lab/secrets"),
+  saveSecret: (name: string, value: string, description?: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("PUT", { value, description })),
+  deleteSecret: (name: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("DELETE")),
+  apiTemplates: () => request<Row[]>("/lab/api-templates"),
+  apiTemplate: (id: string) => request<Row>(`/lab/api-templates/${encodeURIComponent(id)}`),
+  validateApiTemplate: (source: string) => request<Row>("/lab/api-templates/validate", json("POST", { source })),
+  createApiTemplate: (source: string, note = "") => request<Row>("/lab/api-templates", json("POST", { source, note })),
+  saveApiTemplate: (id: string, source: string, revision: number, note = "") => request<Row>(`/lab/api-templates/${encodeURIComponent(id)}`, json("PUT", { source, revision, note })),
+  archiveApiTemplate: (id: string) => request<Row>(`/lab/api-templates/${encodeURIComponent(id)}`, json("DELETE")),
+  apiTemplateVersions: (id: string) => request<Row[]>(`/lab/api-templates/${encodeURIComponent(id)}/versions`),
+  startApiRun: (body: Row) => request<Row>("/lab/api-runs", json("POST", body)),
+  apiRuns: (environment?: string) => request<Row[]>(`/lab/api-runs${environment ? `?environment=${encodeURIComponent(environment)}` : ""}`),
+  apiRun: (id: string) => request<Row>(`/lab/api-runs/${id}`),
+  apiRunFileUrl: (id: string, kind: "ctrf.json" | "junit.xml") => `${API}/lab/api-runs/${id}/${kind}`,
 };
+
+const ENVIRONMENT_STORE = "aftertime.environment";
+/** The contour picked in the top bar: API tests and the contour pages use it. */
+export function storedEnvironment(): string {
+  try { return window.localStorage.getItem(ENVIRONMENT_STORE) || ""; } catch { return ""; }
+}
+export function storeEnvironment(id: string) {
+  try { window.localStorage.setItem(ENVIRONMENT_STORE, id); } catch { /* not kept: fine */ }
+}

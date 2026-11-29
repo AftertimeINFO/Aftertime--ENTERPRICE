@@ -15,7 +15,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { api, type PortContract, type Row, type Workspace } from "./api";
+import { api, storedEnvironment, storeEnvironment, type PortContract, type Row, type Workspace } from "./api";
 import { BpmnCollaboration, BpmnEditor } from "./BpmnEditor";
 import { processCatalog, processIdOf } from "./testBindings";
 import { AppTabsBar, MAIN_TAB, ProcessTabPage, loadTabs, saveTabs, type AppTab } from "./AppTabs";
@@ -25,9 +25,9 @@ import { TestsView } from "./TestsView";
 import { ErrorBoundary } from "./ui";
 import { parseRoute, routeHash } from "./testsCatalog";
 
-type Mode = "model" | "process" | "events" | "participants" | "tests" | "results" | "prep";
-const MODE_TITLE: Record<Mode, string> = { model: "Модель", process: "BPMN 2.0", events: "Події", participants: "Учасники та процеси", tests: "Тести", results: "Результати", prep: "Підготовка" };
-const MODES: Mode[] = ["model", "process", "events", "participants", "tests", "results", "prep"];
+type Mode = "model" | "process" | "events" | "participants" | "tests" | "results" | "prep" | "api" | "contours" | "pipelines" | "dev";
+const MODE_TITLE: Record<Mode, string> = { model: "Модель", process: "BPMN 2.0", events: "Події", participants: "Учасники та процеси", tests: "Тести", results: "Результати", prep: "Підготовка", api: "API-тести", contours: "Контури", pipelines: "Пайплайни", dev: "Розробка" };
+const MODES: Mode[] = ["model", "process", "events", "participants", "tests", "results", "prep", "api", "contours", "pipelines", "dev"];
 import {
   EVENT_ACTION_LABELS,
   actionTargetKind,
@@ -56,6 +56,12 @@ import {
 import { DEFAULT_SCENARIO_ID, runModelVersionId, shouldAutoStartDefaultScenario } from "./startup";
 import { scenarioForModel, selectableModels } from "./modelNavigation";
 import { StandPrepView } from "./StandPrepView";
+import { ApiTestsView } from "./ApiTestsView";
+import { EnvironmentsView } from "./EnvironmentsView";
+import { GitlabBadge, PipelinesView } from "./PipelinesView";
+import { DevSection } from "./plugins/DevSection";
+import { AgentSessionTab } from "./plugins/agents";
+import type { AgentMark } from "./plugins/devTasks";
 import { timelineViewport, type TimelineScale } from "./timelineViewport";
 
 const palette: Record<string, string> = {
@@ -166,6 +172,9 @@ export default function App() {
     [mode, setMode] = useState<Mode>(() => (MODES.includes(parseRoute(window.location.hash).section as Mode) ? parseRoute(window.location.hash).section as Mode : "model")),
     [testId, setTestId] = useState<string | null>(() => ["tests", "prep"].includes(parseRoute(window.location.hash).section) ? parseRoute(window.location.hash).id : null),
     [sectionTab, setSectionTab] = useState<string | null>(() => parseRoute(window.location.hash).tab),
+    [environments, setEnvironments] = useState<Row[]>([]),
+    [environmentId, setEnvironmentId] = useState<string>(() => storedEnvironment()),
+    [gitlabStatus, setGitlabStatus] = useState<Row | null>(null),
     [viewVersion, setViewVersion] = useState<Row | null>(null),
     [graphRows, setGraphRows] = useState<Row[]>([]),
     [edgeRows, setEdgeRows] = useState<Row[]>([]),
@@ -591,6 +600,9 @@ export default function App() {
   const renameTab = (key: string, title: string) => setAppTabs((current) => ({
     ...current, tabs: current.tabs.map((item) => item.key === key ? { ...item, title } : item),
   }));
+  const markTab = (key: string, mark: AgentMark) => setAppTabs((current) => ({
+    ...current, tabs: current.tabs.map((item) => item.key === key && item.kind === "agent" ? { ...item, mark } : item),
+  }));
   const closeTab = (key: string) => setAppTabs((current) => {
     const index = current.tabs.findIndex((item) => item.key === key);
     const tabs = current.tabs.filter((item) => item.key !== key);
@@ -627,8 +639,10 @@ export default function App() {
     return replayNonces.get(key) as number;
   };
   const activeTab = appTabs.tabs.find((item) => item.key === appTabs.active) || null;
-  const testing = mode === "tests" || mode === "results" || mode === "prep";
-  const fullPage = mode === "participants" || testing;
+  const testing = mode === "tests" || mode === "results" || mode === "prep" || mode === "api" || mode === "contours" || mode === "pipelines";
+  // 1.9.0: the section «Розробка» (plugins) is a full page too, without the model and contour controls
+  const devMode = mode === "dev";
+  const fullPage = mode === "participants" || testing || devMode;
   const currentPack = selectablePacks(packs).find((pack) => pack.id === packId);
   const processOnly = !!currentPack && !hasSystemModel(currentPack);
   useEffect(() => {
@@ -649,10 +663,24 @@ export default function App() {
     // A pack with processes only (no system model) opens straight in BPMN.
     if (currentPack && !hasSystemModel(currentPack) && (mode === "model" || mode === "events" || mode === "participants")) setMode("process");
   }, [currentPack, mode]);
+  const loadEnvironments = useCallback(() => {
+    api.environments().then((rows) => {
+      setEnvironments(rows);
+      setEnvironmentId((current) => (rows.some((row) => row.id === current) ? current : rows[0]?.id || ""));
+    }).catch(() => setEnvironments([]));
+  }, []);
+  useEffect(() => { loadEnvironments(); }, [loadEnvironments]);
+  useEffect(() => {
+    // the state of GitLab is seen in every testing view: when it is down, pipelines run locally
+    const load = () => api.gitlabStatus().then(setGitlabStatus).catch(() => setGitlabStatus(null));
+    load();
+    const timer = window.setInterval(load, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   if (!w)
     return <div className="loading">MODEL LAB · завантаження… {error}</div>;
   return (
-    <main className={`app-shell ${testing || processOnly ? "reports-shell" : ""} with-app-tabs ${activeTab ? "on-tab-page" : ""}`}>
+    <main className={`app-shell ${testing || processOnly || devMode ? "reports-shell" : ""} with-app-tabs ${activeTab ? "on-tab-page" : ""}`}>
       <header className="topbar">
         <div className="brand">
           <i />
@@ -662,9 +690,9 @@ export default function App() {
           </span>
         </div>
         <div className="title">
-          <small>{activeTab ? "ВКЛАДКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : "ВИКОНУВАНА МОДЕЛЬ · БЕЗ ТЕРИТОРІЙ"}</small>
+          <small>{activeTab ? "ВКЛАДКА" : devMode ? "ІНТЕРФЕЙС РОЗРОБНИКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : "ВИКОНУВАНА МОДЕЛЬ · БЕЗ ТЕРИТОРІЙ"}</small>
           <b>
-            {activeTab ? activeTab.title : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "process"
+            {activeTab ? activeTab.title : devMode ? "Розробка" : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "api" ? "API-тести" : mode === "contours" ? "Контури" : mode === "pipelines" ? "Пайплайни CI/CD" : mode === "process"
               ? workflow?.version?.name || "Process Designer"
               : mode === "participants"
                 ? assembly?.assembly?.name || "Учасники та процеси"
@@ -674,6 +702,12 @@ export default function App() {
           </b>
         </div>
         <div className="model-tools">
+          {testing && <GitlabBadge status={gitlabStatus} compact />}
+          {testing && <select aria-label="Контур" className="env-picker" title="Контур: його точки входу перевіряють API-тести; опис - у розділі «Контури»"
+            value={environmentId} onChange={(event) => { setEnvironmentId(event.target.value); storeEnvironment(event.target.value); }}>
+            {!environments.length && <option value="">Контурів немає</option>}
+            {environments.map((item) => <option value={item.id} key={item.id}>Контур: {item.title}</option>)}
+          </select>}
           <select aria-label="Пакет моделі" className="pack-picker" value={currentPack?.id || ""} onChange={(event) => {
             const next = packs.find((pack) => pack.id === event.target.value);
             setPackId(event.target.value);
@@ -685,11 +719,11 @@ export default function App() {
             <option value="">Усі моделі</option>
             {selectablePacks(packs).map((pack) => <option value={pack.id} key={pack.id}>{pack.title}</option>)}
           </select>
-          {hasSystemModel(currentPack) && !testing && <select aria-label="Проєкт" value={w.project.id} onChange={(event) => { setProjectId(event.target.value); setSelectedId(null); setSelectedEdgeId(null); }}>
+          {hasSystemModel(currentPack) && !testing && !devMode && <select aria-label="Проєкт" value={w.project.id} onChange={(event) => { setProjectId(event.target.value); setSelectedId(null); setSelectedEdgeId(null); }}>
             {inPack(w.projects || [w.project], currentPack, "projects", (project: Row) => project.id).map((project: Row) => <option value={project.id} key={project.id}>{project.name}</option>)}
           </select>}
           {/* The system model controls belong to the model views only. */}
-          {hasSystemModel(currentPack) && !testing && <><select aria-label="Модель" value={viewVersion?.id || w.version.id} onChange={async (event) => {
+          {hasSystemModel(currentPack) && !testing && !devMode && <><select aria-label="Модель" value={viewVersion?.id || w.version.id} onChange={async (event) => {
             const modelVersionId = event.target.value;
             const linkedScenario = scenarioForModel(w.scenarios, modelVersionId);
             setRun(null);
@@ -782,14 +816,42 @@ export default function App() {
             Результати
           </button>
           <button
+            className={mode === "api" ? "active" : ""}
+            title="API-тести за шаблонами на обраному контурі, без відео"
+            onClick={() => go("api")}
+          >
+            API-тести
+          </button>
+          <button
+            className={mode === "contours" ? "active" : ""}
+            title="Контури: модель C4, вузли й адреси, точки входу http/https, секрети"
+            onClick={() => go("contours")}
+          >
+            Контури
+          </button>
+          <button
+            className={mode === "pipelines" ? "active" : ""}
+            title="Пайплайни CI/CD: схема, події, локальний запуск без GitLab, прогони GitLab"
+            onClick={() => go("pipelines")}
+          >
+            Пайплайни
+          </button>
+          <button
             className={mode === "prep" ? "active" : ""}
             title="Що стенд робить перед тестами: кроки, їх порядок і файли"
             onClick={() => go("prep", { id: testId })}
           >
             Підготовка
           </button>
+          <button
+            className={mode === "dev" ? "active" : ""}
+            title="Інтерфейс розробника: задачі Bitrix24 за типами, час за днями, плагіни"
+            onClick={() => go("dev")}
+          >
+            Розробка
+          </button>
         </div>
-        <div className="version" hidden={testing}>
+        <div className="version" hidden={testing || devMode}>
           <span
             className={
               mode === "process"
@@ -824,7 +886,10 @@ export default function App() {
       {/* The bar stays even with the section alone: the tabs never vanish from under the person (env_ai_dev#24). */}
       <AppTabsBar mainTitle={MODE_TITLE[mode]} tabs={appTabs.tabs} active={appTabs.active} onActivate={activateTab} onClose={closeTab} />
       {appTabs.tabs.map((tab) => <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
-        <ErrorBoundary key={tab.key}>{tab.kind === "test"
+        <ErrorBoundary key={tab.key}>{tab.kind === "agent"
+          ? <AgentSessionTab sessionId={tab.sessionId} onError={setError} onTitle={(title) => renameTab(tab.key, title)} onMark={(mark) => markTab(tab.key, mark)}
+              onOpenTab={(next) => openTab({ key: `agent:${next.sessionId}`, kind: "agent", title: next.title, sessionId: next.sessionId })} />
+          : tab.kind === "test"
           ? <TestsView single selectedId={tab.testId} tab={null} onSelect={() => {}} onTab={() => {}} onOpenProcess={openProcess}
               onOpenLaunch={(launchId) => { setReportLaunchId(launchId); activateTab(MAIN_TAB); go("results", { tab: "reports" }); }}
               onError={setError} onCloseSingle={() => closeTab(tab.key)} />
@@ -836,7 +901,13 @@ export default function App() {
       </section>)}
       <div className="main-tab-page" hidden={!!activeTab}>
       <section className={`workbench ${fullPage ? "participant-workbench" : ""} ${processOnly && mode === "process" ? "process-only" : ""}`}>
-        {mode === "prep" ? <ErrorBoundary key="prep"><StandPrepView
+        {mode === "dev" ? <ErrorBoundary key="dev"><DevSection onError={setError}
+          onOpenTab={(tab) => openTab({ key: `agent:${tab.sessionId}`, kind: "agent", title: tab.title, sessionId: tab.sessionId })} /></ErrorBoundary>
+        : mode === "api" ? <ErrorBoundary key="api"><ApiTestsView environment={environmentId} onOpenTest={openTestTab} onError={setError} /></ErrorBoundary>
+        : mode === "pipelines" ? <ErrorBoundary key="pipelines"><PipelinesView onError={setError} /></ErrorBoundary>
+        : mode === "contours" ? <ErrorBoundary key="contours"><EnvironmentsView environment={environmentId}
+          onEnvironment={(id) => { setEnvironmentId(id); storeEnvironment(id); }} onChanged={loadEnvironments} onError={setError} /></ErrorBoundary>
+        : mode === "prep" ? <ErrorBoundary key="prep"><StandPrepView
           caseId={testId}
           onCase={(id) => setTestId(id)}
           onError={setError}
@@ -1096,7 +1167,7 @@ export default function App() {
         />}
         </>}
       </section>
-      {mode !== "tests" && mode !== "results" && !processOnly && <Monitor
+      {mode !== "tests" && mode !== "results" && !processOnly && !devMode && <Monitor
         w={{ ...w, observables }}
         graphRows={graphRows}
         run={run}

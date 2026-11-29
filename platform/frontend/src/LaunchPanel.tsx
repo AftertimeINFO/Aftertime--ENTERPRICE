@@ -6,6 +6,7 @@ import { formatOffset, replayBounds } from "./replay";
 import { PrepProgress } from "./PrepProgress";
 import { STATUS_LABELS, formatDuration } from "./reports";
 import { launchTitle, needsSummary, progressView } from "./launch";
+import { VmFiles } from "./VmFiles";
 
 type Props = {
   onOpenLaunch: (launchId: string) => void;
@@ -167,6 +168,7 @@ export function LaunchPanel({ onOpenLaunch, onError, onReplayProcess }: Props) {
           <ScreenWorkspace runId={current.id} active={isActive(current)} streams={streamsOf(current)} at={replayT} place="launches" initial="tile" />
         </div>
         {lines.length > 0 && <pre className="e2e-log">{lines.slice(-60).join("\n")}</pre>}
+        <VmFiles lines={lines} />
         {!!current.report_launch_ids?.length && <div className="links">{current.report_launch_ids.map((id: string) =>
           <button key={id} className="link" onClick={() => onOpenLaunch(id)}>Звіт запуску</button>)}</div>}
       </> : <span className="muted">З Aftertime ще нічого не запускали</span>}

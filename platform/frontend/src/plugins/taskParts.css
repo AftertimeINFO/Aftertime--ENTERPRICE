@@ -1,0 +1,4 @@
+/* 1.25.0: toggles of the parts given by plugins in the card of a task (e.g. «Макет»): an icon with a short text */
+.task-card-toggles .icon-toggle.with-label { width: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.task-card-toggles .icon-toggle.with-label span { line-height: 1; }
+.task-card-part.part-plugin-mockups .task-card-part-body { overflow: auto; }

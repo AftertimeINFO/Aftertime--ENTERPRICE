@@ -10,7 +10,8 @@ Runs in the interactive session of the machine under test, beside the runner:
 - what the server cannot take now waits in a spool folder and is sent later (nothing is lost while the server is away).
 
 Settings (environment or ``agent.env`` beside the token): ``AFTERTIME_URL`` (http://<host>:8000/api/v1),
-``AFTERTIME_TOKEN_FILE``, ``AFTERTIME_AGENT_PORT`` (8770), ``AFTERTIME_AGENT_DIR`` (work folder).
+``AFTERTIME_TOKEN_FILE``, ``AFTERTIME_AGENT_PORT`` (8770), ``AFTERTIME_AGENT_DIR`` (work folder),
+``AFTERTIME_AGENT_FILE_ROOTS`` (folders the UI may read through the agent, ``;``-separated; Aftertime 1.7.0).
 """
 
 from __future__ import annotations
@@ -183,8 +184,10 @@ class CaseSession:
 
 
 class Agent:
-    def __init__(self, api: Api, work: Path, port: int = 8770) -> None:
+    def __init__(self, api: Api, work: Path, port: int = 8770, file_roots: list[Path] | None = None) -> None:
         self.api = api
+        # Aftertime 1.7.0: folders whose files the UI may read through the agent (read-only)
+        self.file_roots = [root.resolve() for root in (file_roots or [])]
         self.work = work
         self.port = port
         self.clock = ServerClock(lambda: api.call("GET", "/agent/time"))
@@ -302,9 +305,81 @@ class Agent:
                 for session in self.cases.values():
                     session.ended = True
 
+    # ----------------------------------------------------------- files of this machine for the UI (Aftertime 1.7.0)
+    def _allowed(self, raw: str) -> Path:
+        path = Path(raw).resolve()
+        for root in self.file_roots:
+            if path == root or root in path.parents:
+                return path
+        raise PermissionError("шлях поза дозволеними теками агента: " + "; ".join(str(r) for r in self.file_roots))
+
+    @staticmethod
+    def _decode(data: bytes) -> tuple[str, str]:
+        if data.startswith(b"\xff\xfe") or data.startswith(b"\xfe\xff"):
+            return data.decode("utf-16", errors="replace"), "utf-16"
+        if data.startswith(b"\xef\xbb\xbf"):
+            return data[3:].decode("utf-8", errors="replace"), "utf-8-sig"
+        try:
+            return data.decode("utf-8"), "utf-8"
+        except UnicodeDecodeError:
+            return data.decode("cp1251", errors="replace"), "cp1251"
+
+    def answer_file(self, request: dict[str, Any]) -> dict[str, Any]:
+        limit = 1_000_000
+        path = self._allowed(str(request.get("path") or ""))
+        if not path.exists():
+            raise FileNotFoundError(f"немає {path}")
+        if path.is_dir():
+            entries = []
+            for item in path.iterdir():
+                try:
+                    stat = item.stat()
+                except OSError:
+                    continue
+                entries.append({"name": item.name, "dir": item.is_dir(), "size": 0 if item.is_dir() else stat.st_size,
+                                "modified": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                                "_m": stat.st_mtime})
+            entries.sort(key=lambda entry: entry["_m"], reverse=True)
+            for entry in entries:
+                entry.pop("_m")
+            return {"entries": entries[:500]}
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            if size > limit:  # the end of a log says more than its start
+                handle.seek(size - limit)
+            data = handle.read(limit)
+        content, encoding = self._decode(data)
+        return {"content": content, "size": size, "truncated": size > limit, "encoding": encoding}
+
+    def watch_files(self, every: float = 3.0) -> None:
+        """Take the file requests of the UI (``GET /agent/vm-files``) and answer them; an old server has none."""
+        quiet = False
+        while not self.stopped.wait(every):
+            try:
+                requests = self.api.call("GET", "/agent/vm-files") or []
+                quiet = False
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404 and not quiet:  # server older than 1.7.0
+                    log("файли: сервер не підтримує запити файлів (404)")
+                quiet = True
+                continue
+            except Exception:  # noqa: BLE001 - the server is away: ask again later
+                continue
+            for request in requests:
+                try:
+                    answer = self.answer_file(request)
+                except Exception as exc:  # noqa: BLE001
+                    answer = {"error": f"{type(exc).__name__}: {exc}"}
+                try:
+                    self.api.call("POST", f"/agent/vm-files/{request['id']}", answer)
+                    log(f"файли: {request.get('kind')} {request.get('path')} -> {'помилка' if answer.get('error') else 'надіслано'}")
+                except Exception as exc:  # noqa: BLE001
+                    log(f"файли: відповідь не прийнято ({exc})")
+
     def loop(self) -> None:
         self.clock.sync()
         threading.Thread(target=self.watch_stop, daemon=True).start()
+        threading.Thread(target=self.watch_files, daemon=True).start()
         while not self.stopped.is_set():
             with self.lock:
                 sessions = list(self.cases.values())
@@ -398,7 +473,9 @@ def main() -> int:
         return 2
     token = token_file.read_text(encoding="utf-8-sig").strip()
     work = Path(settings.get("AFTERTIME_AGENT_WORK") or folder / "work")
-    agent = Agent(Api(url, token), work, int(settings.get("AFTERTIME_AGENT_PORT") or 8770))
+    roots = [Path(part.strip()) for part in (settings.get("AFTERTIME_AGENT_FILE_ROOTS")
+             or r"C:\DEV2\E2E\vanessa\logs;C:\DEV2\Stage;C:\DEV2\Aftertime-agent").split(";") if part.strip()]
+    agent = Agent(Api(url, token), work, int(settings.get("AFTERTIME_AGENT_PORT") or 8770), roots)
     agent.serve()
     log(f"агент Aftertime: сервер {url}, локальний порт {agent.port}, тека {work}")
     try:

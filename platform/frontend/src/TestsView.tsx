@@ -114,11 +114,11 @@ function VersionGroup({ group, summary, title, note, picker, pick, onPick, onLev
   const block = (kind: VersionKind, value: string | number, note: string, hint: string, extra?: ReactNode) => {
     const on = pick?.group === group && pick.kind === kind;
     return <button type="button" className={`tv-cell ${kind} ${on ? "on" : ""}`} aria-pressed={on}
-      title={`${hint}. ${on ? "Зняти фільтр" : "Показати в таблиці лише ці тести"}`}
+      title={`${hint}: ${note}. ${on ? "Зняти фільтр" : "Показати в таблиці лише ці тести"}`}
       onClick={() => onPick(on ? null : { group, kind })}>
+      {/* env_ai_dev#46: one figure per block; the shares (the same numbers once more) are in the hint */}
       <span className="tv-label">{VERSION_KIND_LABEL[kind]}</span>
       <strong>{value}</strong>
-      <small>{note}</small>
       {extra}
     </button>;
   };
@@ -126,12 +126,10 @@ function VersionGroup({ group, summary, title, note, picker, pick, onPick, onLev
     <div className="tv-head">
       <span className="tv-label">{title || GROUP_TITLE[group]}</span>
       <span className="tv-version-line"><VersionCode version={summary.version} onLevel={onLevel} />{picker}</span>
-      <small>{note || `${relativeTime(summary.at)} · запусків: ${summary.launches}`}</small>
-      {(summary.members || []).length > 1 && <small className="tv-members" title={`Збірки в групі: ${summary.members.join(", ")}`}>
-        збірки: {summary.members.join(", ")}</small>}
+      <small title={(summary.members || []).length > 1 ? `Збірки в групі: ${summary.members.join(", ")}` : undefined}>
+        {note || `${relativeTime(summary.at)} · запусків: ${summary.launches}`}</small>
     </div>
-    {block("executed", `${summary.percent}%`, `${executed} з ${tests} тестів`, "Активні тести, що мають результат на цій версії",
-      <span className="tv-bar" aria-hidden="true"><i style={{ width: `${Math.min(100, Number(summary.percent) || 0)}%` }} /></span>)}
+    {block("executed", `${executed}/${tests}`, `${summary.percent}% набору`, "Активні тести, що мають результат на цій версії")}
     {block("passed", summary.passed, `${share(Number(summary.passed) || 0, executed)} виконаних`, "Останній результат на цій версії - пройдено")}
     {block("failed", summary.failed, `${share(Number(summary.failed) || 0, executed)} виконаних${summary.other ? ` · інші: ${summary.other}` : ""}`,
       "Останній результат на цій версії - збій")}

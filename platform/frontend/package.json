@@ -1,7 +1,7 @@
 {
   "name": "aftertime-frontend",
   "private": true,
-  "version": "1.2.2",
+  "version": "1.28.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -10,9 +10,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@dagrejs/dagre": "1.1.4",
     "@vitejs/plugin-react": "6.0.2",
     "@xyflow/react": "^12.8.5",
     "bpmn-js": "18.16.0",
+    "marked": "15.0.12",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "typescript": "5.9.3",

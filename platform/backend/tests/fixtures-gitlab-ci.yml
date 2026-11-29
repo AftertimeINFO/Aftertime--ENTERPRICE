@@ -1,0 +1,244 @@
+# CI для проєкту ski_hire/test/core. Файл лежить у ski_hire/test/cicd, а в test/core підключається через
+# Settings -> CI/CD -> CI/CD configuration file: .gitlab-ci.yml@ski_hire/test/cicd
+# Сам test/core містить лише проєкт EDT (src, DT-INF, .project, .settings).
+#
+# Потік гілок у ski_hire/test/core:
+#   DEV/core:main --MR--> test/core:DEV   (повний E2E, job e2e-full)
+#   test/core:DEV --MR--> test/core:main  (перевірка джерела, job main-from-dev)
+#   злиття MR у DEV -> push-pipeline на DEV -> deploy-test (оновлення D:\SKI\TEST\DB\Core, .cf, реліз, MR DEV -> main)
+# Варіант A: E2E виконується на поточній базі D:\DEV2\DB\Core,
+# код з гілки MR у базу не завантажується. Для варіанта B додати завдання завантаження конфігурації в тестову базу перед e2e-full.
+variables:
+  TEST_ROOT: 'D:\SKI\TEST'   # корінь тестового контуру на сервері Runner (скрипти CI, EDT, бази, .cf)
+
+stages:
+  - check
+  - e2e
+  - deploy
+
+main-from-dev:
+  stage: check
+  tags:
+    - ski-e2e                 # лише Runner на цьому сервері
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    # Лише MR у main проєкту test/core; MR усередині форку DEV/core (у його main) цей job не запускають
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main" && $CI_MERGE_REQUEST_PROJECT_PATH =~ /^ski_hire\/test\/core$/i
+  script:
+    # У main зливається лише гілка DEV цього ж проєкту; інше джерело -> pipeline червоний -> Merge заблоковано
+    - |
+      if ($env:CI_MERGE_REQUEST_SOURCE_BRANCH_NAME -ne 'DEV' -or $env:CI_MERGE_REQUEST_SOURCE_PROJECT_ID -ne $env:CI_MERGE_REQUEST_PROJECT_ID) {
+        Write-Output "У main можна зливати лише гілку DEV проєкту $env:CI_PROJECT_PATH (джерело: $env:CI_MERGE_REQUEST_SOURCE_PROJECT_PATH`:$env:CI_MERGE_REQUEST_SOURCE_BRANCH_NAME)"
+        exit 1
+      }
+      Write-Output "Джерело MR: DEV -> main, OK"
+
+# Версія в MR у DEV має бути новою: якщо .cf цієї версії вже є на диску (D:\SKI\TEST\DB\cf) або тег існує - MR зупиняється з помилкою.
+version-check:
+  stage: check
+  tags:
+    - ski-e2e
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "DEV"
+  script:
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\check-version.ps1"
+      exit $LASTEXITCODE
+
+# MR у DEV завжди зливається сам після успішного pipeline (E2E або skip-e2e), незалежно від міток: після злиття deploy-test формує .cf. Мітка deploy-test керує лише ланцюжком далі.
+auto-merge:
+  stage: check
+  tags:
+    - ski-e2e
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "DEV"
+  script:
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\enable-automerge.ps1"
+      exit $LASTEXITCODE
+
+e2e-full:
+  stage: e2e
+  tags:
+    - ski-e2e                 # лише Runner на цьому сервері
+  resource_group: ski-e2e-stand   # не більше одного прогону одночасно (одна VM, один годинник, одна база)
+  timeout: 5h
+  variables:
+    GIT_STRATEGY: none        # скрипти E2E беруться з D:\DEV2\E2E, а не з checkout
+    # "0" = повний прогін на VM; "1" = лише план без запуску 1С/VM
+    # Перед прогоном EDT (агент Конфігуратора на D:\DEV2\DB\Core) має бути закрита, інакше run-booking-e2e.ps1 завершується з кодом 3
+    E2E_DRYRUN: "0"
+  rules:
+    # E2E лише на вході в гілку DEV (MR із форку DEV/core:main); на DEV -> main не повторюється.
+    # MR з міткою skip-e2e, hotfix-test (cicd#8), hotfix-test-deploy (cicd#9) або release-from-dev (cicd#12) E2E не запускає: замість нього працює легкий job e2e-skip.
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "DEV" && $CI_MERGE_REQUEST_LABELS !~ /(^|,)(skip-e2e|hotfix-test|hotfix-test-deploy|release-from-dev)(,|$)/
+  script:
+    # cicd#16: запуск іде ЧЕРЕЗ API Aftertime (панель Allure :5262 прибрано, DEV/env_ai_dev#42): прогін стає в Aftertime («Тести -> Запуск і черга»),
+    # його виконує міст Aftertime (run-all.ps1), а job лише чекає й дублює журнал. Комплекти послідовно: booking, потім multiday (обидва на VM).
+    # Група all (issue, payment, chains, virtual-hw) НЕ входить: вона запускає менеджер Vanessa на хості, а за директивою проєкту Vanessa працює лише на VM.
+    # Підсумок passed = код 0, інакше 1 -> pipeline червоний -> Merge заблоковано. Aftertime/міст недоступні або стенд не звільнився = код 2.
+    # Стенд зайнятий іншим прогоном Aftertime - job чекає до E2E_WAIT_FREE_MIN хв. Скасування job зупиняє прогін в Aftertime.
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\e2e-aftertime.ps1"
+      exit $LASTEXITCODE
+
+# Шлях «MR у DEV без E2E»: мітка skip-e2e на MR. Замість e2e-full виконується цей job, тож умова «Pipelines must succeed» виконується,
+# але повний прогін (~40 хв, VM) пропускається. Перевірок немає: достатньо мітки (слід лишається в MR і в журналі job).
+# Мітка береться при створенні pipeline: додали мітку вже після push - запустіть pipeline заново (Run pipeline на вкладці Pipelines MR).
+e2e-skip:
+  stage: e2e
+  tags:
+    - ski-e2e
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "DEV" && $CI_MERGE_REQUEST_LABELS =~ /(^|,)(skip-e2e|hotfix-test|hotfix-test-deploy|release-from-dev)(,|$)/
+  script:
+    - |
+      Write-Output "E2E ПРОПУЩЕНО за міткою skip-e2e/hotfix-test/release-from-dev (MR !$($env:CI_MERGE_REQUEST_IID), автор $($env:GITLAB_USER_LOGIN))."
+
+# Деплой у тестове середовище після злиття DEV/core:main -> test/core:DEV:
+# 1) git CORE_TEST  2) D:\SKI\TEST\DB\Core через EDT (8.3.27) + стан синхронізації EDT; реліз поставки - 8.3.27 (RELEASE_V8_EXE, cicd#15)  3) D:\SKI\TEST\DB\cf\<версія>.cf
+# 4) реліз із .cf і тегом версії  5) MR DEV -> main. Версія - автоматично з властивості «Версия» конфігурації. Налаштування - ci/README.md
+# Мітка release-from-dev (cicd#12) або hotfix-test на MR у DEV: без E2E, транзитна база не оновлюється, оновлюється лише база DEV (EDT розробки), поставка - з бази DEV.
+# Скрипт береться з локального клону D:\SKI\TEST\EXTERNAL\CiCd (його треба підтягувати git pull після змін у test/cicd).
+deploy-test:
+  stage: deploy
+  tags:
+    - ski-e2e                 # Runner на цьому сервері (там BAF, EDT і D:\SKI\TEST)
+  resource_group: ski-test-core   # одна база - прогони лише по черзі
+  timeout: 4h
+  variables:
+    GIT_STRATEGY: none        # checkout test/core не потрібен: конфігурація береться з D:\SKI\TEST\EDT\CORE_TEST
+    # "1" = лише git + експорт EDT, без оновлення бази, .cf, релізу і MR
+    DEPLOY_DRYRUN: "0"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "DEV" && $CI_COMMIT_MESSAGE =~ /^Merge branch /
+    - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $CI_COMMIT_BRANCH == "DEV"   # ручний запуск: Run pipeline + RELEASE_VERSION
+      when: manual
+  script:
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\deploy-test.ps1"
+      exit $LASTEXITCODE
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - ci-logs/
+  after_script:
+    - |
+      $logs = Join-Path ($env:DEPLOY_WORK_DIR ?? (Join-Path $env:TEST_ROOT 'gitlab')) 'logs'
+      New-Item -ItemType Directory -Force ci-logs | Out-Null
+      if (Test-Path $logs) { Copy-Item "$logs\*" ci-logs -Force }
+      # hotfix-test-deploy: журнал deploy-server.ps1, викликаного з deploy-test (cicd#9)
+      $srv = Join-Path ($env:DEPLOY_WORK_DIR ?? (Join-Path $env:TEST_ROOT 'gitlab')) 'logs-server'
+      if ((Test-Path $srv) -and (Get-ChildItem $srv -File | Where-Object { $_.LastWriteTime -gt (Get-Date).AddHours(-4) })) { New-Item -ItemType Directory -Force ci-logs\server | Out-Null; Copy-Item "$srv\*" ci-logs\server -Force }
+
+# Поставка на серверну тестову базу REN-SER-DB1/TEST_SKI_HIRE після злиття test/core:DEV -> main (окремо від deploy-test, що створює .cf):
+# reservation (MR + DEPLOY) -> захоплення сховища -> /LoadCfg -> блокування й завершення сеансів -> /UpdateDBCfg -> Commit у сховище.
+# Автоматично на push у main лише для MR із міткою deploy-test (скрипт читає мітку; мітка deploy-test на Core-MR у DEV -> deploy-test сам створює й зливає
+# MR DEV -> main з цією міткою). Ручний запуск (web/api) виконується завжди. Режиму плану немає: запуск реальний. Налаштування - ci/README.md.
+deploy-server:
+  stage: deploy
+  tags:
+    - ski-e2e
+  resource_group: ski-test-server
+  timeout: 3h
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main" && $CI_COMMIT_MESSAGE =~ /^Merge branch /
+    - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && $CI_COMMIT_BRANCH == "main"
+      when: manual
+  script:
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\deploy-server.ps1"
+      exit $LASTEXITCODE
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - ci-logs-server/
+  after_script:
+    - |
+      $logs = Join-Path ($env:DEPLOY_WORK_DIR ?? (Join-Path $env:TEST_ROOT 'gitlab')) 'logs-server'
+      New-Item -ItemType Directory -Force ci-logs-server | Out-Null
+      if (Test-Path $logs) { Copy-Item "$logs\*" ci-logs-server -Force }
+
+# Перевірка доступів ланцюжка поставки без змін (токени, мітка, кластер, сховище): вручну на захищених гілках DEV/main (змінні CI protected).
+check-access:
+  stage: check
+  tags:
+    - ski-e2e
+  variables:
+    GIT_STRATEGY: none
+  rules:
+    - if: ($CI_PIPELINE_SOURCE == "web" || $CI_PIPELINE_SOURCE == "api") && ($CI_COMMIT_BRANCH == "DEV" || $CI_COMMIT_BRANCH == "main")
+      when: manual
+  script:
+    - |
+      & "$env:TEST_ROOT\EXTERNAL\CiCd\ci\check-access.ps1"
+      exit $LASTEXITCODE
+
+
+# Локальний двійник цього пайплайна для Aftertime («Пайплайни»): коли GitLab недоступний, ті самі job виконує міст Aftertime
+# на цьому сервері скриптами стенда. GitLab прихований ключ (.aftertime-local) ігнорує. Події - те, що в GitLab запускає pipeline;
+# для кожного job - що робити локально: свій скрипт (за замовчуванням), інший скрипт (script), пропустити (skip) або «потрібен GitLab».
+# Job, що змінюють бази (e2e-full, deploy-test), локально запускаються лише кнопкою (manual). Опис - DOCS\CiCd-docs.
+.aftertime-local:
+  gitlab: https://gitlab.bukovel.dev
+  project: ski_hire/test/core
+  events:
+    mr-dev:
+      title: "MR у DEV (DEV/core:main -> test/core:DEV)"
+      description: "Повний шлях: версія, автозлиття, E2E"
+      variables: {CI_PIPELINE_SOURCE: merge_request_event, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: DEV, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: main, CI_MERGE_REQUEST_PROJECT_PATH: ski_hire/test/core, CI_MERGE_REQUEST_LABELS: ""}
+    mr-dev-skip-e2e:
+      title: "MR у DEV з міткою skip-e2e"
+      variables: {CI_PIPELINE_SOURCE: merge_request_event, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: DEV, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: main, CI_MERGE_REQUEST_PROJECT_PATH: ski_hire/test/core, CI_MERGE_REQUEST_LABELS: skip-e2e}
+    mr-dev-release-from-dev:
+      title: "MR у DEV з міткою release-from-dev (реліз з бази DEV без E2E)"
+      variables: {CI_PIPELINE_SOURCE: merge_request_event, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: DEV, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: main, CI_MERGE_REQUEST_PROJECT_PATH: ski_hire/test/core, CI_MERGE_REQUEST_LABELS: release-from-dev}
+    mr-main:
+      title: "MR DEV -> main у test/core"
+      variables: {CI_PIPELINE_SOURCE: merge_request_event, CI_MERGE_REQUEST_TARGET_BRANCH_NAME: main, CI_MERGE_REQUEST_SOURCE_BRANCH_NAME: DEV, CI_MERGE_REQUEST_PROJECT_PATH: ski_hire/test/core, CI_PROJECT_PATH: ski_hire/test/core, CI_MERGE_REQUEST_SOURCE_PROJECT_PATH: ski_hire/test/core, CI_MERGE_REQUEST_SOURCE_PROJECT_ID: "0", CI_MERGE_REQUEST_PROJECT_ID: "0"}
+    push-dev:
+      title: "Злиття в DEV (push Merge branch) -> deploy-test"
+      variables: {CI_PIPELINE_SOURCE: push, CI_COMMIT_BRANCH: DEV, CI_COMMIT_MESSAGE: "Merge branch 'main' into 'DEV'"}
+    push-main:
+      title: "Злиття в main (push Merge branch) -> deploy-server"
+      variables: {CI_PIPELINE_SOURCE: push, CI_COMMIT_BRANCH: main, CI_COMMIT_MESSAGE: "Merge branch 'DEV' into 'main'"}
+    manual-dev:
+      title: "Ручний запуск на DEV (Run pipeline)"
+      variables: {CI_PIPELINE_SOURCE: web, CI_COMMIT_BRANCH: DEV}
+    manual-main:
+      title: "Ручний запуск на main (Run pipeline)"
+      variables: {CI_PIPELINE_SOURCE: web, CI_COMMIT_BRANCH: main}
+  jobs:
+    main-from-dev:
+      description: "Перевіряє лише змінні події (джерело MR - гілка DEV того ж проєкту): GitLab не потрібен"
+    version-check:
+      title: "версія з локального EDT-проєкту DEV, теки релізів і локальні теги"
+      script: ['& "$env:TEST_ROOT\EXTERNAL\CiCd\ci\local\check-version-local.ps1"; exit $LASTEXITCODE']
+    auto-merge:
+      skip: "автозлиття MR - функція GitLab"
+    e2e-full:
+      manual: true
+      description: "Той самий запуск E2E через API Aftertime (міст, VM); локально - лише кнопкою"
+    e2e-skip:
+      description: "Лише запис у журнал"
+    deploy-test:
+      manual: true
+      title: "реліз поставки з бази DEV без GitLab (Tools\\release-from-dev.ps1: .cf/.cfu, без тега, релізу GitLab і MR)"
+      script: ['& "$env:DEV_ROOT\Tools\release-from-dev.ps1"; exit $LASTEXITCODE']
+    deploy-server:
+      gitlab: true
+      description: "Потребує GitLab (MR reservation, мітки, сховище)"
+    check-access:
+      gitlab: true
+      description: "Перевіряє саме доступи до GitLab"

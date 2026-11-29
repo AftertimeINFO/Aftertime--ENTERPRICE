@@ -17,9 +17,10 @@
 .ux-header h2 { margin: 0 0 2px; font-size: 22px; }
 .ux-header p { margin: 0; color: var(--ux-muted); }
 /* env_ai_dev#29: version groups in the header of the tests page; every block filters the table, the pressed one is blue */
-.tests-version { display: flex; flex-wrap: wrap; gap: 8px 28px; flex: 1 1 560px; justify-content: center; }
+/* env_ai_dev#45: the groups stand side by side on a row of their own (the whole width of the header), never one under another */
+.tests-version { display: flex; flex-wrap: nowrap; gap: 8px 20px; flex: 1 1 100%; justify-content: center; overflow-x: auto; }
 /* two groups must not read as one: a wide gap and their own tints (green - picked, amber - last); blue stays for the pressed filter */
-.tests-version .tv-group { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--ux-line); border-radius: 10px; }
+.tests-version .tv-group { display: flex; flex-wrap: wrap; flex: 0 1 auto; min-width: 0; gap: 6px; padding: 8px; border: 1px solid var(--ux-line); border-radius: 10px; }
 .tests-version .tv-group.chosen { background: #0f2a1f; border-color: #2f6a4f; }
 .tests-version .tv-group.latest { background: #2a2113; border-color: #6b5326; }
 .tests-version .tv-group.chosen .tv-cell:not(.on) { background: #0c211a; }
@@ -35,7 +36,7 @@
 .tests-version button.tv-seg:hover { border-color: rgba(200, 255, 77, .6); background: rgba(200, 255, 77, .08); }
 .tests-version button.tv-seg.star { color: var(--ux-muted); }
 .tests-version .tv-dot { width: .45em; text-align: center; color: var(--ux-muted); }
-.tests-version .tv-head, .tests-version .tv-cell { display: flex; flex-direction: column; align-items: flex-start; min-width: 104px; padding: 6px 12px;
+.tests-version .tv-head, .tests-version .tv-cell { display: flex; flex-direction: column; align-items: flex-start; min-width: 88px; padding: 6px 10px;
   border: 1px solid var(--ux-line); border-radius: 6px; background: var(--ux-panel); color: var(--ux-text); font: inherit; text-align: left; }
 .tests-version .tv-head { border-color: transparent; background: none; padding-left: 6px; }
 .tests-version .tv-cell { cursor: pointer; transition: border-color .12s, background-color .12s; }
@@ -154,6 +155,10 @@
 /* env_ai_dev#34: a step the machine under test began and has not finished (live run or the step it stopped at) */
 .scenario-steps .dot.running { background: #f6c86b; }
 .scenario-steps .dot.failed, .scenario-steps .dot.broken { background: var(--bad); }
+/* Aftertime 1.15.0 (B24 26027): time of a step and of a phase */
+.step-time { margin-left: 10px; padding: 0 6px; border-radius: 8px; font-size: 11px; color: var(--ux-muted); background: rgba(127, 127, 127, .12); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.step-time.slow { color: #f6c86b; background: rgba(246, 200, 107, .14); }
+.step-time.block { margin-left: 8px; }
 .scenario-edit { display: grid; gap: 6px; padding: 8px 10px; }
 .scenario-edit textarea { width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: inherit; background: var(--panel); border: 1px solid var(--line); }
 .scenario-edit div { display: flex; gap: 8px; }
@@ -473,3 +478,157 @@ span.run-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .tree-folder:hover, .tree-level:hover { filter: brightness(1.3); }
 /* env_ai_dev#39 (1.1.1): відступ іконки й кнопок за рівнем дерева; прапорець - першим, в одному стовпці */
 .row-indent { display: inline-block; flex: none; height: 1px; }
+/* env_ai_dev#46: compact version groups - a block is its label over one figure, the head is the version over one line */
+.tests-version .tv-group { gap: 4px; padding: 5px; }
+.tests-version .tv-head, .tests-version .tv-cell { min-width: 0; padding: 3px 10px; justify-content: center; }
+.tests-version .tv-cell strong { font-size: 17px; line-height: 1.2; }
+.tests-version .tv-code { font-size: 16px; line-height: 1.15; }
+.tests-version .tv-head small { white-space: nowrap; }
+
+/* Contours and API tests (1.3.0) */
+.env-picker { max-width: 180px; border-color: var(--ux-focus, #9ec9ff); }
+.env-cards { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.env-card { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 220px; padding: 10px 14px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); color: var(--ux-text); text-align: left; cursor: pointer; }
+.env-card b { font-size: 16px; }
+.env-card small { color: var(--ux-muted); }
+.env-card.active { border-color: var(--ux-focus); box-shadow: 0 0 0 1px var(--ux-focus) inset; }
+.env-tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--ux-line); }
+.env-tabs button { padding: 6px 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ux-muted); cursor: pointer; }
+.env-tabs button.active { border-bottom-color: var(--ux-focus); color: var(--ux-text); }
+.env-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; background: var(--ux-panel); border: 1px solid var(--ux-line); border-radius: 8px; }
+.env-table th, .env-table td { padding: 6px 10px; border-bottom: 1px solid var(--ux-line); text-align: left; vertical-align: top; }
+.env-table th { color: var(--ux-muted); font-weight: 600; font-size: 12px; }
+.env-table tr.active td { background: #13283d; }
+.env-table tr.clickable { cursor: pointer; }
+.env-table td.reason { max-width: 520px; color: var(--bad); }
+.env-overview section { margin-bottom: 18px; }
+.env-overview h3, .api-view h3 { margin: 6px 0 8px; font-size: 15px; }
+.env-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.env-node { margin: 6px 0; padding: 8px 10px; border-left: 3px solid #3f9b70; background: var(--ux-panel); border-radius: 4px; }
+.env-node ul { margin: 4px 0 0 18px; padding: 0; }
+.env-ip { margin-left: 8px; color: var(--warn); }
+.scheme { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+.scheme.https { background: #1f6f4f; color: #fff; }
+.scheme.http { background: #7a5b1c; color: #fff; }
+.code-editor { width: 100%; min-height: 380px; padding: 10px; font: 12px/1.5 ui-monospace, Consolas, monospace; color: var(--ux-text); background: #050c0a; border: 1px solid var(--ux-line); border-radius: 6px; resize: vertical; box-sizing: border-box; }
+.code-view { max-height: 360px; overflow: auto; padding: 8px; font: 12px/1.45 ui-monospace, Consolas, monospace; background: #050c0a; border: 1px solid var(--ux-line); border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+.ux .grow { flex: 1 1 260px; }
+.ux-toolbar label { display: flex; align-items: center; gap: 6px; }
+.ux-toolbar label.grow input { flex: 1; }
+.ux .bad { color: var(--bad); }
+.ux-notice.warn { border-color: var(--warn); background: #2e2410; }
+.api-layout { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; }
+.api-layout > .api-editor, .api-layout > .api-run { grid-column: 1 / -1; }
+.api-layout > * { min-width: 0; overflow-x: auto; }
+.api-run-panel { padding: 10px 12px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); }
+.api-endpoints { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.api-runs { margin: 0; padding: 0; list-style: none; max-height: 320px; overflow: auto; }
+.api-runs li { padding: 3px 0; }
+.api-runs button.active { font-weight: 700; }
+.run-passed { color: var(--ok); } .run-failed, .run-broken { color: var(--bad); } .run-running, .run-queued { color: var(--warn); }
+.api-steps { margin: 0; padding-left: 20px; }
+.api-steps li { margin: 4px 0; }
+.api-help dl { display: grid; gap: 4px; margin: 6px 0 10px; }
+.api-help dt { font-weight: 700; } .api-help dd { margin: 0 0 4px 12px; color: var(--ux-muted); }
+.secret-edit { display: inline-flex; gap: 6px; align-items: center; }
+@media (max-width: 900px) { .api-layout { grid-template-columns: 1fr; } }
+/* 1.3.0: two more sections - the hidden model status takes no room and the menu wraps instead of widening the page */
+.topbar .version[hidden] { display: none; }
+.topbar .mode-switch { flex-wrap: wrap; min-width: 0; }
+.topbar { min-width: 0; }
+
+/* 1.4.0: C4 diagrams of a contour and forms of its model */
+.env-tabs.sub { margin-top: -4px; }
+.env-tabs.sub button small { margin-left: 3px; }
+.env-savebar { position: sticky; top: 0; z-index: 3; }
+.env-savebar .grow { min-width: 220px; }
+.c4-levels { display: inline-flex; border: 1px solid var(--ux-line); border-radius: 6px; overflow: hidden; }
+.c4-levels button { padding: 5px 12px; border: 0; background: none; color: var(--ux-muted); cursor: pointer; }
+.c4-levels button.active { background: #13283d; color: var(--ux-text); font-weight: 700; }
+.c4-layout { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.c4-diagram { min-width: 0; }
+.c4-canvas { max-height: calc(100vh - 290px); overflow: auto; border: 1px solid var(--ux-line); border-radius: 8px; background: #0b1714; }
+.c4-element { cursor: pointer; }
+.c4-element:hover rect, .c4-element:focus rect { stroke: #f0c27a; }
+.c4-group { cursor: pointer; }
+.c4-side { width: 380px; max-height: calc(100vh - 250px); overflow: auto; padding: 8px 10px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); }
+.model-form { margin-top: 10px; padding: 10px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); }
+.model-form h4 { margin: 0 0 8px; }
+.model-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px 12px; }
+.c4-side .model-fields { grid-template-columns: 1fr; }
+.model-fields label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.model-fields label.wide { grid-column: 1 / -1; }
+.model-fields input:not([type=checkbox]), .model-fields select, .model-fields textarea { width: 100%; box-sizing: border-box; padding: 5px 7px; color: var(--ux-text); background: #050c0a; border: 1px solid var(--ux-line); border-radius: 4px; font: inherit; }
+.model-fields input[type=checkbox] { align-self: flex-start; }
+.model-refs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.model-refs label { flex-direction: row; align-items: center; gap: 4px; }
+@media (max-width: 1100px) { .c4-layout { grid-template-columns: 1fr; } .c4-side { width: auto; } }
+
+/* 1.5.0: CI/CD pipelines and the state of GitLab */
+.gitlab-badge { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid #24443a; border-radius: 12px; font-size: 11px; white-space: nowrap; color: #e6efea; }
+.gitlab-badge i { width: 9px; height: 9px; border-radius: 50%; background: #6f817a; }
+.gitlab-badge.up i { background: #6fcf97; }
+.gitlab-badge.down i { background: #ff8a7d; }
+.gitlab-badge.down { border-color: #ff8a7d; }
+.model-tools .gitlab-badge { font-size: 9px; padding: 2px 7px; align-self: center; }
+.pipe-graph { display: flex; gap: 6px; align-items: flex-start; overflow-x: auto; padding: 12px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); margin-bottom: 12px; }
+.pipe-stage { position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 210px; padding-right: 26px; }
+.pipe-stage-title { font-weight: 700; color: var(--ux-muted); text-transform: uppercase; font-size: 11px; }
+.pipe-arrow { position: absolute; right: 4px; top: 40px; color: var(--ux-muted); font-size: 18px; }
+.pipe-job { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 8px 10px; border: 1px solid var(--ux-line); border-left-width: 4px; border-radius: 8px; background: #0b1714; color: var(--ux-text); text-align: left; cursor: pointer; }
+.pipe-job small { color: var(--ux-muted); }
+.pipe-job.active { box-shadow: 0 0 0 2px var(--ux-focus); }
+.pipe-job.mode-script { border-left-color: #6fcf97; }
+.pipe-job.mode-local { border-left-color: #64b5f6; }
+.pipe-job.mode-skip { border-left-color: #8a9a94; }
+.pipe-job.mode-gitlab { border-left-color: #f0a35a; }
+.pipe-status { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+.pipe-status i { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; font-style: normal; font-size: 10px; color: #07110e; background: #8a9a94; }
+.pipe-status.success i { background: var(--ok); }
+.pipe-status.failed i { background: var(--bad); }
+.pipe-status.running i, .pipe-status.pending i { background: var(--warn); }
+.pipe-status.manual i { background: #9ec9ff; }
+.pipe-job-detail { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); }
+.pipe-log { max-height: 460px; min-height: 120px; }
+.pipe-file { max-height: calc(100vh - 300px); }
+.pipe-flow { display: flex; flex-wrap: wrap; gap: 6px; align-items: stretch; margin-bottom: 8px; }
+.pipe-flow-step { position: relative; display: flex; align-items: center; gap: 6px; }
+.pipe-flow-step .pipe-arrow { position: static; }
+.pipe-event { display: flex; flex-direction: column; gap: 4px; min-width: 200px; max-width: 260px; padding: 8px 10px; border: 1px solid var(--ux-line); border-radius: 8px; background: var(--ux-panel); }
+.pipe-event-job { padding: 2px 6px; border-radius: 4px; font-size: 11px; background: #13283d; border-left: 3px solid #6fcf97; }
+.pipe-event-job.mode-local { border-left-color: #64b5f6; }
+.pipe-event-job.mode-skip { border-left-color: #8a9a94; opacity: .7; }
+.pipe-event-job.mode-gitlab { border-left-color: #f0a35a; }
+.ux .chip.mode-local { border-color: #64b5f6; }
+.ux .chip.mode-skip { opacity: .7; }
+.ux .chip.mode-gitlab { border-color: #f0a35a; color: #f0a35a; }
+.pipe-plan-line { margin: 2px 0; }
+.pipe-runs-layout { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.pipe-run-list button { text-align: left; }
+.pipe-run-list .source { display: inline-block; padding: 0 5px; border-radius: 3px; font-size: 10px; background: #13283d; }
+.pipe-run-list .source.gitlab { background: #3b2a12; }
+@media (max-width: 1000px) { .pipe-runs-layout { grid-template-columns: 1fr; } }
+
+/* 1.5.1: the diagram window - pan, zoom at the pointer, minimap, full screen, element form over the canvas */
+.c4-diagram { display: flex; flex-direction: column; min-width: 0; }
+.c4-tools { flex-wrap: wrap; }
+.c4-tools button.on { border-color: var(--ux-focus); color: var(--ux-focus); }
+.c4-zoom { display: inline-flex; }
+.c4-zoom button { min-width: 30px; border-radius: 0; }
+.c4-zoom button:first-child { border-radius: 4px 0 0 4px; }
+.c4-zoom button:last-child { border-radius: 0 4px 4px 0; }
+.c4-zoom-value { min-width: 54px !important; font-variant-numeric: tabular-nums; }
+.c4-window { position: relative; height: max(460px, calc(100vh - 300px)); overflow: hidden; border: 1px solid var(--ux-line); border-radius: 8px; background: #0b1714; cursor: grab; touch-action: none; user-select: none; }
+.c4-window:focus-visible { outline: 2px solid var(--ux-focus); outline-offset: 2px; }
+.c4-window.dragging { cursor: grabbing; }
+.c4-window.dragging .c4-element { cursor: grabbing; }
+.c4-svg { display: block; }
+.c4-empty { padding: 20px; }
+.c4-minimap { position: absolute; right: 12px; bottom: 34px; border: 1px solid var(--ux-line); border-radius: 4px; background: #050c0a; box-shadow: 0 2px 10px #0009; cursor: pointer; opacity: .92; }
+.c4-minimap:hover { opacity: 1; }
+.c4-aside { position: absolute; top: 10px; right: 10px; bottom: 10px; width: min(400px, calc(100% - 20px)); overflow: auto; padding: 8px 12px; border: 1px solid var(--ux-line); border-radius: 8px; background: #0d1b17f2; box-shadow: -4px 0 18px #0008; cursor: default; user-select: text; }
+.c4-aside .model-fields { grid-template-columns: 1fr; }
+.c4-window:has(.c4-aside) .c4-minimap { right: calc(min(400px, 100% - 20px) + 22px); }
+.c4-hint { position: absolute; left: 10px; bottom: 8px; font-size: 11px; pointer-events: none; text-shadow: 0 1px 2px #000; }
+.c4-diagram.full { padding: 10px; background: #07110e; }
+.c4-diagram.full .c4-window { height: calc(100vh - 70px); }

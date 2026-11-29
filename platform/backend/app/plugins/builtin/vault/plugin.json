@@ -1,0 +1,23 @@
+{
+  "id": "vault",
+  "name": "Документація",
+  "version": "0.1.0",
+  "minAppVersion": "1.11.0",
+  "description": "Документація як vault Obsidian: markdown, [[wikilinks]], вкладення, зворотні посилання, теги, граф зв'язків і пошук. Лише читання: файли змінюються в Obsidian або git.",
+  "author": "Aftertime",
+  "backend": "backend",
+  "views": [
+    {"id": "notes", "title": "Документація", "description": "Дерево документів, перегляд, посилання й пошук"},
+    {"id": "graph", "title": "Граф документів", "description": "Зв'язки між документами"}
+  ],
+  "settings": [
+    {"key": "root", "title": "Тека vault у контейнері", "type": "string", "default": "/vault",
+     "help": "Тека, змонтована в API (compose.yaml: AFTERTIME_VAULT_DIR, на стенді - D:\\DEV2\\DOCS)"},
+    {"key": "exclude", "title": "Пропускати теки", "type": "string", "default": ".git, .obsidian, .trash, node_modules",
+     "help": "Імена тек через кому; тека з таким ім'ям пропускається на будь-якому рівні"},
+    {"key": "max_file_kb", "title": "Найбільший документ, КБ", "type": "number", "default": 2048},
+    {"key": "rescan_seconds", "title": "Перевіряти зміни файлів не частіше, с", "type": "number", "default": 120,
+     "help": "Індекс будується у фоні; кнопка «Оновити індекс» - одразу"}
+  ],
+  "enabledByDefault": true
+}

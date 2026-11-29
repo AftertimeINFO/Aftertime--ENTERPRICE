@@ -1,0 +1,35 @@
+diff --git a/lib/parser/lexer.ts b/lib/parser/lexer.ts
+index 15c7b9a..b059f2e 100644
+--- a/lib/parser/lexer.ts
++++ b/lib/parser/lexer.ts
+@@ -170,7 +170,7 @@ export const Underscore = keyword("Underscore", "_", InputValue)
+ 
+ export const Picture = createToken({
+   name: "Picture",
+-  pattern: /@[a-zA-Zа-яА-ЯёЁ0-9]*[ \t]*/,
++  pattern: /@[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐʼ’'0-9]*[ \t]*/,
+   label: "@Picture",
+   categories: excludeTokens(Button),
+ })
+@@ -290,7 +290,7 @@ export const Dashes = createToken({
+ 
+ export const Text = createToken({
+   name: "Text",
+-  pattern: /[a-zA-Zа-яА-ЯёЁ№!%0-9][a-zA-Zа-яА-ЯёЁ№!%0-9\t ]*/,
++  pattern: /[a-zA-Zа-яА-ЯёЁіїєґІЇЄҐʼ’'№!%0-9][a-zA-Zа-яА-ЯёЁіїєґІЇЄҐʼ’'№!%0-9\t ]*/,
+   categories: combineTokens,
+ })
+ 
+diff --git a/lib/utils/stringUtils.ts b/lib/utils/stringUtils.ts
+index a456106..ad1aac8 100644
+--- a/lib/utils/stringUtils.ts
++++ b/lib/utils/stringUtils.ts
+@@ -33,7 +33,7 @@ export class StringUtils {
+   public static clean(input: string | undefined, removeWhitespace: boolean = true): string | undefined {
+     if (!input || typeof input !== "string") return undefined
+ 
+-    const regexp = removeWhitespace ? /[^a-zA-Zа-яА-Я0-9_]/g : /[^a-zA-Zа-яА-Я0-9_ \t]/g
++    const regexp = removeWhitespace ? /[^a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9_]/g : /[^a-zA-Zа-яА-ЯёЁіїєґІЇЄҐ0-9_ \t]/g
+     const cleaned = input.replace(regexp, "")
+ 
+     return cleaned

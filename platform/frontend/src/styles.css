@@ -466,6 +466,13 @@ textarea {
 .e2e-phases .e2e-stopped { border-color: #b68d3c; color: #f0c27a; }
 .e2e-phases .e2e-not-reached, .e2e-phases .e2e-pending { opacity: .55; }
 .e2e-log { max-height: 160px; margin: 0; overflow: auto; white-space: pre-wrap; font-size: 10px; color: #b9cbc3; }
+/* Aftertime 1.7.0: files of the VM read through its agent */
+.vm-files { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid #2a3934; }
+.vm-files .row { display: flex; gap: 6px; align-items: center; }
+.vm-files .links { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.vm-file-list { font-size: 12px; border-collapse: collapse; }
+.vm-file-list td { padding: 1px 8px 1px 0; }
+.vm-file-content { max-height: 420px; font-size: 11px; }
 .e2e-folder { color: #9fb3ab; word-break: break-all; }
 
 .djs-element.e2e-passed .djs-visual > :is(rect, circle, polygon) { fill: #d8f5e6 !important; stroke: #2f8a5f !important; stroke-width: 3px !important; }

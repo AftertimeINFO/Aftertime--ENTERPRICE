@@ -1,0 +1,30 @@
+// Entry of the Nakidka core for Aftertime: text of a form -> formatted text + model (JSON of the 1C processing), no Monaco.
+import "reflect-metadata"
+import { CSTModel } from "@/editor/cstModel"
+import { MainCursorBuilder, MainCursorFormatter } from "@/editor/mainCursor"
+import { ModelCursor } from "@/editor/modelCursorHelpers"
+import { Exporter } from "@/exporter/exporter"
+import { ElementPathData } from "@/elementPathData"
+
+export interface ParsedForm {
+  text: string
+  model: any
+  json: string
+  error?: string
+}
+
+export function parseForm(input: string, format = true): ParsedForm {
+  try {
+    const model = new CSTModel()
+    const cursor = new ModelCursor(model, new MainCursorBuilder(), new MainCursorFormatter())
+    model.registerCursor(cursor)
+    cursor.text = input
+    if (format) cursor.format(false)
+    const json = Exporter.export(new ElementPathData(model.cst, [], false)) ?? "{}"
+    return { text: format ? cursor.text : input, model: JSON.parse(json), json }
+  } catch (error) {
+    return { text: input, model: null, json: "", error: String((error as Error)?.message || error) }
+  }
+}
+
+export const NAKIDKA_VERSION = "0.16.5"

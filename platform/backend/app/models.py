@@ -1059,3 +1059,151 @@ class LabUserCommand(Base):
     payload: Mapped[dict] = mapped_column(JSONB, default=dict)
     status: Mapped[str] = mapped_column(String(30), default="submitted")
     result: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class LabEnvironment(Base):
+    """A contour (DEV, TEST, PROD...): its C4 model - people, systems, containers, deployment nodes with addresses,
+    relations - and the entry points the API tests call, each with the protocol (http/https) the architecture allows."""
+
+    __tablename__ = "lab_environments"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    model: Mapped[dict] = mapped_column(JSONB, default=dict)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class LabEnvironmentVersion(Base):
+    """A saved state of a contour: every edit keeps the previous one."""
+
+    __tablename__ = "lab_environment_versions"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    environment_id: Mapped[str] = mapped_column(String(80), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[dict] = mapped_column(JSONB, default=dict)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class LabSecret(Base):
+    """A value an entry point needs (API key, password); written from the interface, never given back by the API."""
+
+    __tablename__ = "lab_secrets"
+    name: Mapped[str] = mapped_column(String(120), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class LabApiTemplate(Base):
+    """A template of an API test written by a person (YAML: requests, checks, captured values)."""
+
+    __tablename__ = "lab_api_templates"
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    title: Mapped[str] = mapped_column(String(300))
+    system: Mapped[str] = mapped_column(String(80), default="")
+    source: Mapped[str] = mapped_column(Text)
+    revision: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class LabApiTemplateVersion(Base):
+    __tablename__ = "lab_api_template_versions"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    template_id: Mapped[str] = mapped_column(String(120), index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(Text)
+    note: Mapped[str] = mapped_column(String(300), default="")
+    saved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class LabApiRun(Base):
+    """One run of API templates against the entry points of a contour; no video, the result is CTRF and JUnit."""
+
+    __tablename__ = "lab_api_runs"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    environment_id: Mapped[str] = mapped_column(String(80), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    request: Mapped[dict] = mapped_column(JSONB, default=dict)
+    summary: Mapped[dict] = mapped_column(JSONB, default=dict)
+    cases: Mapped[list] = mapped_column(JSONB, default=list)
+    error: Mapped[str | None] = mapped_column(Text)
+    launch_id: Mapped[str | None] = mapped_column(String(80))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LabPipelineDefinition(Base):
+    """A .gitlab-ci.yml as the bridge read it (with its local section .aftertime-local): the same file GitLab runs."""
+
+    __tablename__ = "lab_pipeline_definitions"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha256 of the text
+    path: Mapped[str] = mapped_column(String(400), default="")
+    source: Mapped[str] = mapped_column(Text)
+    git: Mapped[dict] = mapped_column(JSONB, default=dict)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class LabPipelineRun(Base):
+    """A pipeline run: local (the bridge runs its jobs with the scripts of the stand) or read from GitLab."""
+
+    __tablename__ = "lab_pipeline_runs"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    source: Mapped[str] = mapped_column(String(20), index=True)  # local | gitlab
+    event: Mapped[str] = mapped_column(String(80), default="")
+    title: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(20), default="created", index=True)
+    definition_id: Mapped[str | None] = mapped_column(String(64))
+    variables: Mapped[dict] = mapped_column(JSONB, default=dict)
+    ref: Mapped[str] = mapped_column(String(200), default="")
+    sha: Mapped[str] = mapped_column(String(64), default="")
+    project: Mapped[str] = mapped_column(String(200), default="")
+    gitlab_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    web_url: Mapped[str] = mapped_column(String(500), default="")
+    gitlab_offline: Mapped[bool] = mapped_column(Boolean, default=False)
+    pushed: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LabPipelineJob(Base):
+    __tablename__ = "lab_pipeline_jobs"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(String(80), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    stage: Mapped[str] = mapped_column(String(100), default="")
+    stage_index: Mapped[int] = mapped_column(Integer, default=0)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String(20), default="created", index=True)
+    mode: Mapped[str] = mapped_column(String(20), default="script")  # script | local | skip | gitlab
+    when: Mapped[str] = mapped_column(String(20), default="on_success")
+    reason: Mapped[str] = mapped_column(Text, default="")
+    script: Mapped[list] = mapped_column(JSONB, default=list)
+    variables: Mapped[dict] = mapped_column(JSONB, default=dict)
+    timeout_s: Mapped[int] = mapped_column(Integer, default=3600)
+    log: Mapped[str] = mapped_column(Text, default="")
+    exit_code: Mapped[int | None] = mapped_column(Integer)
+    gitlab_id: Mapped[int | None] = mapped_column(Integer)
+    web_url: Mapped[str] = mapped_column(String(500), default="")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LabServiceCheck(Base):
+    """One check of an outside service (GitLab): reachable or not, how fast, what it answered."""
+
+    __tablename__ = "lab_service_checks"
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=new_id)
+    service: Mapped[str] = mapped_column(String(80), index=True)
+    status: Mapped[str] = mapped_column(String(20))  # up | down
+    ms: Mapped[int | None] = mapped_column(Integer)
+    detail: Mapped[str] = mapped_column(Text, default="")
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)

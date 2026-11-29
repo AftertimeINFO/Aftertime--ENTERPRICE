@@ -1,0 +1,259 @@
+"""Mockups v2 (mockups 0.2.0, Aftertime 1.23.0): real forms from EDT, changes over them, the check of the implementation.
+
+The EDT answers are real (``fixtures/mockups/*.md``, saved from EDT-MCP ``get_metadata_details`` of CORE_DEV); the API
+tests replace EDT by those fixtures. Tables of the records are created inside a rolled back transaction.
+"""
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app import plugins
+from app.db import engine, get_db
+from app.models import CenterSnapshot
+from app.plugins.builtin.mockups import backend as mockups
+from app.plugins.builtin.mockups import edt, spec
+from app.plugins.records import PluginRecord, PluginRecordVersion
+
+FIX = Path(__file__).parent / "fixtures" / "mockups"
+RMOP = "DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Forms.ФормаВыдачиВПрокат"
+EXAMPLE = (Path(mockups.__file__).parent / "examples" / "task-26089.yaml").read_text(encoding="utf-8")
+PERSON = {"X-Aftertime-Actor": "person"}
+AGENT = {"X-Aftertime-Actor": "agent"}
+
+
+def real(name: str, owner: str | None) -> dict:
+    form = edt.parse_form((FIX / f"{name}.md").read_text(encoding="utf-8"))
+    obj = edt.parse_object((FIX / f"{owner}.md").read_text(encoding="utf-8")) if owner else None
+    edt.resolve_titles(form["items"], form, obj)
+    form["title"] = (obj or {}).get("synonym") or ""
+    return form
+
+
+def find(items, name):
+    for item in items:
+        if item.get("name") == name:
+            return item
+        inner = find(item.get("children") or [], name)
+        if inner:
+            return inner
+    return None
+
+
+def test_real_form_from_edt_answer():
+    vozvrat = real("vozvrat-form", "vozvrat-object")
+    assert vozvrat["title"] == "Повернення застави"
+    bar = find(vozvrat["items"], "ФормаКоманднаяПанель")
+    assert bar["kind"] == "commandBar" and bar["visible"] is False
+    assert find(vozvrat["items"], "ФормаПровестиИЗакрыть") == {"name": "ФормаПровестиИЗакрыть", "kind": "button",
+                                                               "command": "Form.Standard.PostAndClose", "title": "Провести і закрити"}
+    assert find(vozvrat["items"], "Лево")["grouping"] == "vertical" and find(vozvrat["items"], "Шапка")["grouping"] == "horizontal"
+    assert find(vozvrat["items"], "Номер")["title"] == "Номер"                 # standard attribute
+    assert find(vozvrat["items"], "Дата")["title"] == "від"                    # own title of the element
+    assert find(vozvrat["items"], "ЯчейкаХранения")["title"] == "Комірка зберігання"  # synonym of the attribute
+    assert find(vozvrat["items"], "ГруппаСтраницы")["kind"] == "pages" and find(vozvrat["items"], "ЗалогНаличный")["kind"] == "page"
+    assert {"name": "Заполнить", "title": "Заповнити", "action": "Заполнить"} in vozvrat["commands"]
+    rmop = real("rmop-form", "rmop-object")
+    assert find(rmop["items"], "ГруппаПанелей")["grouping"] == "alwaysHorizontal"
+    assert find(rmop["items"], "ВыдачаВПрокат")["title"] == "Видача у прокат"   # title of the command
+    assert find(rmop["items"], "Телефон_Стол1")["kind"] == "decoration"
+    assert len(spec.expected_names(rmop["items"])) > 120
+
+
+def test_yaml_12_booleans_keep_on_as_a_key():
+    data, problems = spec.load("on: {click: yes}\nflag: true\nmode: off\n")
+    assert problems == [] and data == {"on": {"click": "yes"}, "flag": True, "mode": "off"}
+    assert spec.load("forms: [")[1][0].startswith("YAML (рядок")
+
+
+def test_example_26089_compiles_over_the_real_rmop():
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    assert compiled["problems"] == []
+    rmop, sklad = compiled["forms"]
+    added = find(rmop["children"], "КомандаСклад")
+    assert added["_mark"] == "added" and added["on"]["click"][1] == {"open": "sklad"}
+    group = find(rmop["children"], "Кнопки")
+    assert [item["name"] for item in group["children"]].index("КомандаСклад") == [item["name"] for item in group["children"]].index("КомандаДашборд") + 1
+    assert find(rmop["children"], "Контрагент_Стол1")["value"] == "Іваненко Іван"      # mock layer, no change mark
+    assert find(rmop["children"], "Контрагент_Стол1")["_mark"] == "base"
+    assert sklad["source"] is None and all(item["mark"] == "added" for item in spec.expected_names(sklad["children"]).values())
+    assert len(compiled["spec"]["scenarios"]) == 11
+
+
+def test_changes_report_real_name_collisions_and_unknown_targets():
+    base = real("rmop-form", "rmop-object")
+    text = """forms:
+  - id: f
+    source: X
+    changes:
+      - add: {name: Склад_Стол1, kind: button, title: Склад}
+        to: Активация1
+      - modify: НемаТакого
+        set: {title: x}
+      - add: {name: Нове, kind: button}
+        to: НемаГрупи
+      - remove: Команда_Переклейка
+      - modify: ВыбратьЗаказ
+        set: {title: Вибрати замовлення}
+"""
+    compiled = spec.compile_spec(text, {"X": base})
+    problems = compiled["problems"]
+    assert any("«Склад_Стол1» уже є у формі" in item for item in problems)   # the real field «Склад стол1» (warehouse of table 1)
+    assert any("«НемаТакого» немає" in item for item in problems)
+    assert any("«НемаГрупи» немає" in item for item in problems)
+    form = compiled["forms"][0]
+    assert find(form["children"], "Команда_Переклейка")["_mark"] == "removed"
+    changed = find(form["children"], "ВыбратьЗаказ")
+    assert changed["_mark"] == "modified" and changed["_was"] == {"title": "Обрати замовлення"}
+
+
+def test_verify_the_implementation():
+    base = real("rmop-form", "rmop-object")
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: base})
+    expected = compiled["forms"][0]
+    before = spec.verify(expected, base)                     # nothing implemented yet
+    assert not before["ok"] and before["failed"] == 4
+    assert {row["name"] for row in before["rows"] if not row["ok"]} == {"КомандаСклад", "ОткрытьСклад_Стол1", "ОткрытьСклад_Стол2", "ОткрытьСклад_Стол3"}
+    done = copy.deepcopy(base)                               # the implementation as it would come back from EDT
+    for name, group in [("КомандаСклад", "Кнопки"), ("ОткрытьСклад_Стол1", "Активация1"), ("ОткрытьСклад_Стол2", "Активировать2"), ("ОткрытьСклад_Стол3", "Активировать3")]:
+        find(done["items"], group).setdefault("children", []).append({"name": name, "kind": "button", "title": "Склад"})
+    assert spec.verify(expected, done)["ok"] is True
+    find(done["items"], "КомандаСклад")["title"] = "Залишки"
+    wrong = spec.verify(expected, done)
+    assert not wrong["ok"] and "заголовок «Залишки», а в макеті «Склад»" in next(row for row in wrong["rows"] if row["name"] == "КомандаСклад")["problems"][0]
+
+
+def test_plan_and_outline_for_the_agent():
+    parsed, _ = spec.load(EXAMPLE)
+    steps = spec.plan(parsed["forms"][0])
+    assert steps[0].startswith("Додати button «КомандаСклад» (Склад) у групу «Кнопки» після «КомандаДашборд», команда КомандаСклад")
+    assert spec.plan(parsed["forms"][1])[0].startswith("Нова форма")
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    lines = spec.outline(compiled["forms"][0]["children"])
+    assert any("КомандаСклад (button, команда КомандаСклад) «Склад» [+ нове]" in line for line in lines)
+
+
+@pytest.fixture()
+def db():
+    connection = engine.connect()
+    transaction = connection.begin()
+    PluginRecord.__table__.create(connection, checkfirst=True)
+    PluginRecordVersion.__table__.create(connection, checkfirst=True)
+    session = Session(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False)
+    try:
+        yield session
+    finally:
+        session.close()
+        transaction.rollback()
+        connection.close()
+
+
+@pytest.fixture()
+def client(db, monkeypatch):
+    app = FastAPI()
+    plugins.install(app, "1.23.0")
+    app.dependency_overrides[get_db] = lambda: db
+    row = db.get(CenterSnapshot, "plugin-mockups")
+    data = {"enabled": True, "settings": {"ui_base": "http://ui"}}
+    if row is None:
+        db.add(CenterSnapshot(id="plugin-mockups", data=data))
+    else:
+        row.data = data
+    db.commit()
+    state = {"real": real("rmop-form", "rmop-object")}
+
+    def fake_import(_client, fqn, _src=None):
+        if fqn != RMOP:
+            raise edt.EdtError(f"Форму {fqn} не знайдено або вона порожня")
+        return {**copy.deepcopy(state["real"]), "fqn": fqn, "title": "Робоче місце оператора прокату гірськолижного спорядження"}
+
+    monkeypatch.setattr(edt, "import_form", fake_import)
+    test_client = TestClient(app)
+    test_client.state = state
+    return test_client
+
+
+def test_api_flow_example_import_compile_tests_verify(client):
+    base = "/api/v1/plugins/mockups"
+    example = client.get(f"{base}/examples/task-26089").json()
+    made = client.post(f"{base}/forms", json=example, headers=AGENT).json()
+    key = made["key"]
+    assert made["format"] == 2 and made["task_id"] == 26089
+    assert any("ще не імпортовано" in item for item in client.post(f"{base}/forms/{key}/compile", json={}).json()["problems"])
+    assert client.post(f"{base}/forms/{key}/import", json={"fqn": "Document.Нема.Forms.Ф"}, headers=PERSON).status_code == 502
+    imported = client.post(f"{base}/forms/{key}/import", json={"fqn": RMOP}, headers=PERSON).json()
+    assert imported["bases"][RMOP]["elements"] > 120
+    compiled = client.post(f"{base}/forms/{key}/compile", json={}).json()
+    assert compiled["problems"] == [] and [form["id"] for form in compiled["forms"]] == ["rmop", "sklad"]
+    draft = client.post(f"{base}/forms/{key}/compile", json={"spec": "forms: [{id: x}]"}).json()     # unsaved text
+    assert any("потрібен source" in item for item in draft["problems"])
+    tested = client.post(f"{base}/forms/{key}/tests", json={"results": [{"name": "a", "ok": True, "steps": 3}, {"name": "b", "ok": False, "error": "крок 2"}]}, headers=PERSON).json()
+    assert tested["tests"]["passed"] == 1 and tested["tests"]["total"] == 2
+    verified = client.post(f"{base}/forms/{key}/verify", headers=AGENT).json()["verification"]
+    rmop = next(form for form in verified["forms"] if form["id"] == "rmop")
+    assert rmop["report"]["failed"] == 4 and verified["ok"] is False
+    sklad = next(form for form in verified["forms"] if form["id"] == "sklad")
+    assert "не знайдено" in sklad["error"]                      # the new form is not implemented yet
+    md = client.get(f"{base}/forms/{key}/agent.md").text
+    assert "### Що реалізувати" in md and "КомандаСклад" in md and "## Перевірка реалізації" in md and "сценарії" not in md.split("## Специфікація")[0][:0]
+    assert "## Останній прогін сценаріїв" in md
+    feature = client.get(f"{base}/forms/{key}/feature").text
+    assert feature.startswith("# language: ru") and "Сценарий: 4. Конфлікт залишку" in feature and "я нажимаю на кнопку с именем 'КомандаСклад'" in feature
+    assert client.post(f"{base}/forms/{key}/status", json={"status": "approved"}, headers=AGENT).status_code == 403
+
+
+def test_agent_prompt_v2(client, db):
+    from app.plugins import hooks
+
+    paragraphs = hooks.agent_prompt(db, {"task_id": 777001}, {"contour": "dev", "access": "write"})
+    assert "POST http://127.0.0.1:8000/api/v1/plugins/mockups/forms/<key>/import" in paragraphs[0]
+    assert "compile" in paragraphs[0] and "scenarios" in paragraphs[0]
+
+
+def test_language_has_spec_and_sketch(client):
+    text = client.get("/api/v1/plugins/mockups/language").text
+    assert text.startswith("# Макет інтерфейсу v2") and "# Мова макетів форм" in text
+
+
+def test_frontend_fixture_is_the_backend_compile():
+    """The frontend runtime tests use a compiled copy of the example: it must be what the backend compiles now."""
+    path = Path(__file__).parent / "fixtures" / "mockups" / "task-26089.compiled.json"
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    assert json.loads(path.read_text(encoding="utf-8")) == json.loads(json.dumps(compiled, ensure_ascii=False))
+
+
+LAYOUT_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<form:Form xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:form="http://g5.1c.ru/v8/dt/form">
+  <items xsi:type="form:FormGroup"><name>Кнопки</name><id>1</id>
+    <extInfo xsi:type="form:UsualGroupExtInfo"><group>AlwaysHorizontal</group><representation>WeakSeparation</representation><showTitle>false</showTitle></extInfo>
+    <items xsi:type="form:Button"><name>ВыдачаВПрокат</name><id>2</id><enabled>false</enabled>
+      <commandName>Form.Command.Выдача</commandName><width>20</width><height>2</height><horizontalStretch>true</horizontalStretch>
+      <backColor><red>204</red><green>255</green><blue>204</blue></backColor></items>
+    <items xsi:type="form:Button"><name>Настройки</name><id>3</id><commandName>Form.Command.Настройки</commandName></items>
+  </items>
+  <items xsi:type="form:FormField"><name>СкладВыдачи</name><id>4</id><visible>false</visible><titleLocation>None</titleLocation>
+    <extInfo xsi:type="form:InputFieldExtInfo"><horizontalStretch>true</horizontalStretch></extInfo></items>
+  <formCommands><name>Настройки</name><id>1</id><picture><picture>CommonPicture.Налаштування</picture></picture><representation>Picture</representation></formCommands>
+</form:Form>"""
+
+
+def test_layout_from_form_file(tmp_path):
+    """0.4.0: width/height/stretch/title place/availability/colors from the .form; the picture of a button from its command."""
+    layout = edt.parse_layout(LAYOUT_XML)
+    assert layout["ВыдачаВПрокат"] == {"disabled": True, "width": 20, "height": 2, "stretch": True, "backColor": "#ccffcc"}
+    assert layout["Настройки"] == {"picture": "Налаштування", "representation": "Picture"}
+    assert layout["СкладВыдачи"] == {"hidden": True, "titleLocation": "None", "stretch": True}
+    assert layout["Кнопки"] == {"representation": "WeakSeparation", "showTitle": False}
+    folder = tmp_path / "DataProcessors" / "РМ" / "Forms" / "Ф"
+    folder.mkdir(parents=True)
+    (folder / "Form.form").write_text(LAYOUT_XML, encoding="utf-8")
+    assert edt.read_layout(str(tmp_path), "DataProcessor.РМ.Forms.Ф")["ВыдачаВПрокат"]["height"] == 2
+    assert edt.read_layout(str(tmp_path), "DataProcessor.РМ.Forms.Інша") is None and edt.read_layout(None, "x") is None
+    items = [{"name": "Кнопки", "children": [{"name": "ВыдачаВПрокат"}, {"name": "Нове"}]}]
+    assert edt.apply_layout(items, layout) == 2 and items[0]["children"][0]["layout"]["width"] == 20 and "layout" not in items[0]["children"][1]
+    assert edt.form_path("/s", "CommonForm.Ф").replace("\\", "/") == "/s/CommonForms/Ф/Form.form"

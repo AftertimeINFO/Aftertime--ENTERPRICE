@@ -1,0 +1,1027 @@
+"""Agents plugin (Aftertime 1.12.0, docs/developer-portal.md §5): Claude agents per Bitrix24 task.
+
+Aftertime keeps the sessions, their turns, events and the tool calls waiting for a person. The agent itself runs on the
+host (``platform/agent-runner``, Claude Agent SDK): the runner signs in with the token of an Aftertime agent
+(``Authorization: Bearer``), claims a queued turn, streams its events back, asks here before every call that is not
+auto-allowed and stops when the person stops the turn. The Anthropic API key is given only to such a runner.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.agent import require_agent
+from app.db import get_db
+from app.models import CenterSnapshot, LabAgent, LabEnvironment, LabSecret
+from app.plugins import hooks
+
+from . import connections as conns
+from . import logic
+from . import policy, policy_store
+from . import limits as lim
+from .models import AgentApproval, AgentDecision, AgentEvent, AgentRule, AgentSession, AgentTurn
+
+RUNNER_KEY = "agents-runner"  # 1.12.0: one runner; since 1.14.0 every runner has «agents-runner:<name>»
+RUNNER_PREFIX = "agents-runner:"
+CONNECTIONS_KEY = "agents-connections"
+SECRET_PREFIX = "plugin.agents.conn."
+ACTIVE = ("queued", "running")
+RUNNER_STALE = timedelta(seconds=90)
+
+
+# ------------------------------------------------------------------ connections and runners
+
+def load_connections(db: Session) -> dict[str, Any]:
+    """Stored connections; the defaults (Claude Code with the runner user's login, Anthropic API) until edited."""
+    row = db.get(CenterSnapshot, CONNECTIONS_KEY)
+    if row is None or not (row.data or {}).get("items"):
+        return {"items": [conns.normalize(item)[0] for item in conns.DEFAULTS], "default": conns.DEFAULTS[0]["id"]}
+    return dict(row.data)
+
+
+def save_connections(db: Session, data: dict[str, Any]) -> None:
+    row = db.get(CenterSnapshot, CONNECTIONS_KEY)
+    if row is None:
+        db.add(CenterSnapshot(id=CONNECTIONS_KEY, data=data, received_at=_now()))
+    else:
+        row.data, row.received_at = data, _now()
+
+
+def connection_secrets(db: Session, conn_id: str) -> dict[str, str]:
+    rows = db.scalars(select(LabSecret).where(LabSecret.name.like(f"{SECRET_PREFIX}{conn_id}.%")))
+    return {row.name.removeprefix(f"{SECRET_PREFIX}{conn_id}."): row.value for row in rows}
+
+
+def find_connection(db: Session, conn_id: str | None) -> dict[str, Any] | None:
+    data = load_connections(db)
+    wanted = conn_id or data.get("default")
+    return next((item for item in data["items"] if item["id"] == wanted), None)
+
+
+def runners(db: Session) -> list[dict[str, Any]]:
+    rows = db.scalars(select(CenterSnapshot).where(CenterSnapshot.id.like(f"{RUNNER_PREFIX}%"))).all()
+    out = []
+    for row in rows:
+        out.append({**(row.data or {}), "seen_at": row.received_at,
+                    "online": bool(row.received_at and _now() - row.received_at < RUNNER_STALE)})
+    return sorted(out, key=lambda item: str(item.get("runner") or ""))
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _text(value: Any, limit: int) -> str:
+    return str(value or "").strip()[:limit]
+
+
+# ------------------------------------------------------------------ helpers (also used by tests)
+
+def add_event(db: Session, session: AgentSession, kind: str, data: dict[str, Any], turn_id: str | None = None,
+              at: datetime | None = None) -> AgentEvent:
+    """Next event of the session; the session row is locked so numbers never repeat."""
+    db.flush()  # refresh would otherwise drop changes of the session not yet written
+    db.refresh(session, with_for_update=True)
+    session.last_seq += 1
+    event = AgentEvent(session_id=session.id, turn_id=turn_id, seq=session.last_seq, kind=kind,
+                       data=logic.clip(data), at=at or _now())
+    db.add(event)
+    return event
+
+
+def refresh_status(db: Session, session: AgentSession) -> str:
+    turns = db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id)
+                       .order_by(AgentTurn.created_at.desc()).limit(5)).all()
+    active = next((turn for turn in turns if turn.status in ACTIVE), None)
+    if active and active.status == "running":
+        pending = db.scalar(select(func.count()).select_from(AgentApproval)
+                            .where(AgentApproval.turn_id == active.id, AgentApproval.status == "pending"))
+        status = "approval" if pending else "running"
+    elif active:
+        status = "queued"
+    elif turns:
+        status = {"done": "idle", "error": "error", "stopped": "stopped"}.get(turns[0].status, "idle")
+    else:
+        status = "idle"
+    session.status = status
+    session.updated_at = _now()
+    return status
+
+
+def contour_info(db: Session, contour: str) -> tuple[str, bool]:
+    row = db.get(LabEnvironment, contour)
+    if row is None:
+        return contour.upper(), contour != "dev"
+    return row.title, bool((row.model or {}).get("readonly"))
+
+
+def profile_for(db: Session, settings: dict[str, Any], contour: str) -> dict[str, Any]:
+    _, readonly = contour_info(db, contour)
+    try:
+        return logic.contour_profile(contour, readonly, settings)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+
+def _session_view(session: AgentSession) -> dict[str, Any]:
+    return {
+        "id": session.id, "task_id": session.task_id, "task_url": session.task_url, "title": session.title,
+        "contour": session.contour, "mode": session.mode, "model": session.model, "status": session.status,
+        "connection": session.connection, "effort": session.effort,
+        "parent_id": session.parent_id, "sdk_session": bool(session.sdk_session_id), "cost_usd": round(session.cost_usd or 0, 4),
+        "input_tokens": session.input_tokens, "output_tokens": session.output_tokens,
+        "cache_read_tokens": session.cache_read_tokens, "agent_turns": session.agent_turns,
+        "last_error": session.last_error, "archived": session.archived, "has_context": bool(session.context),
+        "created_at": session.created_at, "updated_at": session.updated_at, "last_seq": session.last_seq,
+    }
+
+
+def _turn_view(turn: AgentTurn) -> dict[str, Any]:
+    return {"id": turn.id, "prompt": turn.prompt, "mode": turn.mode, "status": turn.status, "waiting": turn.waiting,
+            "stop_requested": turn.stop_requested, "lock": turn.lock, "runner": turn.runner, "error": turn.error,
+            "cost_usd": round(turn.cost_usd or 0, 4), "created_at": turn.created_at, "started_at": turn.started_at,
+            "finished_at": turn.finished_at}
+
+
+def _approval_view(item: AgentApproval) -> dict[str, Any]:
+    return {"id": item.id, "turn_id": item.turn_id, "tool": item.tool, "tool_use_id": item.tool_use_id, "input": item.input,
+            "description": item.description, "status": item.status, "message": item.message, "mode_after": item.mode_after,
+            "created_at": item.created_at, "decided_at": item.decided_at, "policy": item.policy}
+
+
+def _event_view(event: AgentEvent) -> dict[str, Any]:
+    return {"seq": event.seq, "turn_id": event.turn_id, "at": event.at, "kind": event.kind, "data": event.data}
+
+
+def queue_turn(db: Session, session: AgentSession, prompt: str, mode: str) -> AgentTurn:
+    if db.scalar(select(func.count()).select_from(AgentTurn)
+                 .where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE))):
+        raise HTTPException(409, "Агент ще працює над попереднім повідомленням: дочекайтеся або зупиніть його")
+    if mode not in logic.MODES:
+        raise HTTPException(422, f"Режим: {', '.join(logic.MODES)}")
+    turn = AgentTurn(session_id=session.id, prompt=prompt, mode=mode, status="queued")
+    db.add(turn)
+    db.flush()
+    session.mode = mode
+    add_event(db, session, "user", {"text": prompt, "mode": mode}, turn.id)
+    refresh_status(db, session)
+    return turn
+
+
+def deny_pending(db: Session, turn_id: str, message: str) -> int:
+    count = 0
+    for item in db.scalars(select(AgentApproval).where(AgentApproval.turn_id == turn_id, AgentApproval.status == "pending")):
+        item.status, item.message, item.decided_at = "deny", message, _now()
+        count += 1
+    return count
+
+
+def expire_approvals(db: Session, timeout_min: float) -> None:
+    limit = _now() - timedelta(minutes=max(1.0, float(timeout_min or 60)))
+    for item in db.scalars(select(AgentApproval).where(AgentApproval.status == "pending", AgentApproval.created_at < limit)):
+        item.status, item.message, item.decided_at = "deny", "Час на схвалення минув", _now()
+
+
+def fail_queued(db: Session, turn: AgentTurn, session: AgentSession, error: str) -> None:
+    turn.status, turn.error, turn.finished_at, turn.waiting = "error", error, _now(), None
+    session.last_error = error
+    add_event(db, session, "error", {"text": error}, turn.id)
+    refresh_status(db, session)
+
+
+def release_call_lock(db: Session, session: AgentSession, turn: AgentTurn, tool_use_id: str, values: dict[str, Any]) -> None:
+    """1.28.0: the lock taken by a call (mode «calls») is given back when the result of that call comes."""
+    profile = profile_for(db, values, session.contour)
+    if profile.get("lock_mode") == "turn":
+        return
+    uses = db.scalars(select(AgentEvent).where(AgentEvent.session_id == session.id, AgentEvent.turn_id == turn.id,
+                                               AgentEvent.kind == "tool_use").order_by(AgentEvent.seq.desc()).limit(200)).all()
+    use = next((item for item in uses if str((item.data or {}).get("id") or "") == tool_use_id), None)
+    if use is not None and logic.lock_call(profile, str((use.data or {}).get("name") or "")):
+        turn.lock = None
+
+
+def claim_turn(db: Session, runner: str, settings: dict[str, Any], runner_info: dict[str, Any] | None = None) -> AgentTurn | None:
+    """The oldest queued turn this runner can run and whose resource is free.
+
+    A turn waits (and says why) when its resource is held or its connection needs another runner or a sign-in the
+    runner user has not done; it fails when its connection is gone, off, lacks secrets or is an untrusted CLI agent.
+    """
+    info = {"runner": runner, "engines": {"claude": True}, "claude_login": True, **(runner_info or {})}
+    busy = {turn.lock: turn for turn in db.scalars(select(AgentTurn).where(AgentTurn.status == "running", AgentTurn.lock.is_not(None)))}
+    queued = db.scalars(select(AgentTurn).where(AgentTurn.status == "queued").order_by(AgentTurn.created_at)
+                        .with_for_update(skip_locked=True)).all()
+    for turn in queued:
+        session = db.get(AgentSession, turn.session_id)
+        if session is None:
+            turn.status, turn.error = "error", "Сесію не знайдено"
+            continue
+        conn = find_connection(db, session.connection)
+        if conn is None or not conn.get("enabled"):
+            fail_queued(db, turn, session, f"Підключення «{session.connection or 'типове'}» немає або вимкнене: «Розробка → Налаштування агентів»")
+            continue
+        if conn.get("pool"):  # 1.28.0: the best account of the pool that is not at its limit and that this runner can run
+            chosen, reasons = None, []
+            for item in conns.pool_order(load_connections(db)["items"], conn):
+                held = lim.blocked_until(dict(row.data or {}) if (row := db.get(CenterSnapshot, lim.snapshot_id(item["id"]))) else None, _now())
+                problem = conns.runner_problem(item, info) or (
+                    "бракує " + ", ".join(conns.environment(item, connection_secrets(db, item["id"]))[1])
+                    if conns.environment(item, connection_secrets(db, item["id"]))[1] else None)
+                if held:
+                    reasons.append(f"«{item['title']}» - ліміт до {local_time(held, settings)}")
+                elif problem:
+                    reasons.append(f"«{item['title']}» - {problem}")
+                else:
+                    chosen = item
+                    break
+            if chosen is None:
+                turn.waiting = "Чекає вільний обліковий запис Claude: " + "; ".join(reasons)
+                continue
+            if chosen["id"] != conn["id"]:
+                account = conns.account_of(chosen, info) or {}
+                add_event(db, session, "notice", {"text": f"Обліковий запис Claude: «{conn['title']}» → «{chosen['title']}»"
+                                                          f"{' (' + account['email'] + ')' if account.get('email') else ''} - "
+                                                          + ("ліміт попереднього вичерпано" if any(conn["title"] in reason for reason in reasons) else "пріоритетніший знову вільний")},
+                          turn.id)
+                session.connection = chosen["id"]
+                if session.model and chosen.get("models") and session.model not in chosen["models"]:
+                    session.model = chosen.get("default_model") or chosen["models"][0]
+                conn = chosen
+        if conn["engine"] == "command" and not conn.get("trusted"):
+            fail_queued(db, turn, session, f"Підключення «{conn['title']}» (команда CLI) не контролює окремі виклики: позначте його довіреним, якщо це прийнятно")
+            continue
+        _, missing = conns.environment(conn, connection_secrets(db, conn["id"]))
+        if missing:
+            fail_queued(db, turn, session, f"Підключенню «{conn['title']}» бракує: {', '.join(missing)} («Налаштування агентів»)")
+            continue
+        problem = conns.runner_problem(conn, info)
+        if problem:
+            turn.waiting = f"Чекає ранер: {problem}"
+            continue
+        limit_row = db.get(CenterSnapshot, lim.snapshot_id(conn["id"]))
+        until = lim.blocked_until(dict(limit_row.data or {}) if limit_row else None, _now())
+        if until:
+            turn.waiting = f"Чекає відновлення ліміту Claude: {local_time(until, settings)}"
+            continue
+        profile = profile_for(db, settings, session.contour)
+        lock = profile.get("lock") if profile.get("lock_mode") == "turn" else None  # 1.28.0: mode «calls» locks per call
+        if lock and lock in busy:
+            holder = db.get(AgentSession, busy[lock].session_id)
+            turn.waiting = f"Чекає ресурс {lock}: його змінює сесія «{holder.title if holder else busy[lock].session_id}»"
+            continue
+        turn.status, turn.lock, turn.runner, turn.started_at, turn.waiting = "running", lock, runner, _now(), None
+        add_event(db, session, "status", {"status": "running", "runner": runner, "lock": lock}, turn.id)
+        refresh_status(db, session)
+        return turn
+    return None
+
+
+def finish_turn(db: Session, turn: AgentTurn, body: dict[str, Any], values: dict[str, Any] | None = None) -> None:
+    session = db.get(AgentSession, turn.session_id)
+    status = body.get("status") if body.get("status") in ("done", "error", "stopped") else "error"
+    if turn.stop_requested and status == "done":
+        status = "stopped"
+    turn.status, turn.finished_at = status, _now()
+    turn.result = _text(body.get("result"), 20000) or None
+    turn.error = _text(body.get("error"), 4000) or None
+    reported = float(body.get("cost_usd") or 0)
+    deny_pending(db, turn.id, "Повідомлення завершено")
+    if session is None:
+        turn.cost_usd = reported
+        return
+    # 1.22.0: Claude Code reports the total of the conversation - the turn costs the difference to the previous total
+    same_chain = not body.get("sdk_session_id") or not session.sdk_session_id or body.get("sdk_session_id") == session.sdk_session_id
+    turn.cost_usd = round(lim.cost_delta(reported, last_cost_total(db, session), same_chain), 6)
+    usage = body.get("usage") or {}
+    session.cost_usd = (session.cost_usd or 0) + turn.cost_usd
+    session.input_tokens = (session.input_tokens or 0) + int(usage.get("input_tokens") or 0)
+    session.output_tokens = (session.output_tokens or 0) + int(usage.get("output_tokens") or 0)
+    session.cache_read_tokens = (session.cache_read_tokens or 0) + int(usage.get("cache_read_input_tokens") or 0)
+    session.agent_turns = (session.agent_turns or 0) + int(body.get("num_turns") or 0)
+    if body.get("sdk_session_id"):
+        session.sdk_session_id, session.fork_pending = _text(body["sdk_session_id"], 80), False
+    session.last_error = turn.error if status == "error" else None
+    add_event(db, session, "finish", {"status": status, "error": turn.error, "cost_usd": turn.cost_usd, "cost_total": reported,
+                                      "usage": usage, "num_turns": body.get("num_turns"), "duration_ms": body.get("duration_ms"),
+                                      "api_error_status": body.get("api_error_status")}, turn.id)
+    resume_after_limit(db, session, turn, body, values)
+    refresh_status(db, session)
+
+
+def last_cost_total(db: Session, session: AgentSession) -> float | None:
+    """The total Claude Code reported at the end of the previous turn of the session (None - none yet)."""
+    for data in db.scalars(select(AgentEvent.data).where(AgentEvent.session_id == session.id, AgentEvent.kind == "finish")
+                           .order_by(AgentEvent.seq.desc()).limit(20)):
+        value = float((data or {}).get("cost_total", (data or {}).get("cost_usd")) or 0)
+        if value > 0:
+            return value
+    return None
+
+
+def local_time(moment: datetime, settings: dict[str, Any]) -> str:
+    try:
+        from zoneinfo import ZoneInfo
+        moment = moment.astimezone(ZoneInfo(str(settings.get("timezone") or "Europe/Kyiv")))
+    except Exception:  # noqa: BLE001 - no tz data: UTC is still a right answer
+        pass
+    return moment.strftime("%d.%m %H:%M")
+
+
+def resume_after_limit(db: Session, session: AgentSession, turn: AgentTurn, body: dict[str, Any], values: dict[str, Any] | None = None) -> None:
+    """1.22.0: a turn stopped by the Claude limit - the session continues by itself after the reset."""
+    row = db.get(CenterSnapshot, lim.snapshot_id(session.connection or ""))
+    data = dict(row.data or {}) if row else {}
+    until = lim.limit_hit({**body, "status": turn.status}, data, _now())
+    if until is None:
+        return
+    data = {**data, "hit_until": until.isoformat()}
+    if row is None:
+        db.add(CenterSnapshot(id=lim.snapshot_id(session.connection or ""), data=data))
+    else:
+        row.data = data
+    values = values or {}
+    if values.get("auto_resume") is False:
+        add_event(db, session, "notice", {"text": f"Ліміт Claude вичерпано, відновлення {local_time(until, values)}; автопродовження вимкнене"}, turn.id)
+        return
+    resume = AgentTurn(session_id=session.id, prompt=lim.RESUME_PROMPT, mode=turn.mode, status="queued",
+                       waiting=f"Чекає відновлення ліміту Claude: {local_time(until, values)}")
+    db.add(resume)
+    db.flush()
+    add_event(db, session, "notice", {"text": f"Ліміт Claude вичерпано: робота продовжиться сама після відновлення ліміту ({local_time(until, values)})",
+                                      "resume_at": until.isoformat(), "kind": "limit"}, turn.id)
+    add_event(db, session, "user", {"text": lim.RESUME_PROMPT, "mode": turn.mode, "auto": "limit"}, resume.id)
+    session.last_error = None
+
+
+# ------------------------------------------------------------------ router
+
+def router(ctx: Any) -> APIRouter:
+    api = APIRouter()
+
+    def settings(db: Session) -> dict[str, Any]:
+        return ctx.settings(db)
+
+    def get_session(db: Session, session_id: str) -> AgentSession:
+        session = db.get(AgentSession, session_id)
+        if session is None:
+            raise HTTPException(404, "Сесію не знайдено")
+        return session
+
+    def read_task(db: Session, task_id: int) -> dict[str, Any]:
+        """Title, description and link of a task through the webhook of the «Задачі Bitrix24» plugin (read only)."""
+        row = db.get(LabSecret, "plugin.devportal.webhook")
+        if row is None:
+            return {"error": "вебхук плагіна «Задачі Bitrix24» не задано"}
+        from app.plugins.builtin.devportal.backend import B24Client, B24Error, clean_title
+
+        try:
+            b24 = B24Client(row.value, timeout=15)
+            task = (b24.call("tasks.task.get", {"taskId": task_id, "select": ["ID", "TITLE", "DESCRIPTION", "RESPONSIBLE_ID", "DEADLINE"]})
+                    .get("result") or {}).get("task") or {}
+        except B24Error as error:
+            return {"error": str(error)}
+        description = re.sub(r"\[/?[a-zA-Z*][^\]]*\]", "", str(task.get("description") or "")).strip()
+        responsible = task.get("responsibleId") or 0
+        return {"title": clean_title(str(task.get("title") or "")) or str(task.get("title") or ""), "raw_title": task.get("title"),
+                "description": description[:8000],
+                "url": f"{b24.portal}/company/personal/user/{responsible}/tasks/task/view/{task_id}/"}
+
+    # ---------------------------------------------------------- for the interface
+
+    @api.get("/contours")
+    def contours(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        values = settings(db)
+        rows = db.scalars(select(LabEnvironment).order_by(LabEnvironment.position, LabEnvironment.id)).all()
+        items = [(row.id, row.title) for row in rows] or [("dev", "DEV")]
+        out = []
+        for contour, title in items:
+            profile = profile_for(db, values, contour)
+            out.append({"id": contour, "title": title, "access": profile["access"], "lock": profile["lock"]})
+        return out
+
+    @api.get("/runner")
+    def runner_state(db: Session = Depends(get_db)) -> dict[str, Any]:
+        """Short state for the sessions view: runners on line, problems of the settings and connections, queue."""
+        values = settings(db)
+        problems = logic.bad_patterns(logic.lines(values.get("deny_patterns")) + logic.lines(values.get("read_deny_patterns"))
+                                      + logic.lines(values.get("auto_allow")))
+        try:
+            logic.profiles_setting(values.get("profiles"))
+        except ValueError as error:
+            problems.append(str(error))
+        found = runners(db)
+        live = [item for item in found if item["online"]]
+        default = find_connection(db, None)
+        if default is None:
+            problems.append("типове підключення не задано")
+        elif live and all(conns.runner_problem(default, item) for item in live):
+            problems.append(conns.runner_problem(default, live[0]) or "")
+        return {"online": bool(live), "runners": found, "settings_problems": problems,
+                "default_connection": default["title"] if default else None,
+                "queued": db.scalar(select(func.count()).select_from(AgentTurn).where(AgentTurn.status == "queued")),
+                "running": db.scalar(select(func.count()).select_from(AgentTurn).where(AgentTurn.status == "running"))}
+
+    @api.post("/runners/token")
+    def runner_token(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """A token for a new runner (an Aftertime agent); shown once, stored only as a hash."""
+        import secrets as random_secrets
+
+        from app.api.agent import _hash
+
+        name = _text(body.get("name"), 120)
+        if not re.match(r"^[\w.-]{2,120}$", name):
+            raise HTTPException(422, "Назва ранера: літери, цифри, «.», «-», «_» (2-120 символів)")
+        if db.scalar(select(LabAgent).where(LabAgent.name == name)):
+            raise HTTPException(409, "Агент з такою назвою вже є: оберіть іншу назву або відкличте старий у «Тести → Агенти»")
+        token = random_secrets.token_urlsafe(32)
+        db.add(LabAgent(name=name, token_hash=_hash(token), machine=_text(body.get("machine"), 200) or None))
+        db.commit()
+        return {"name": name, "token": token}
+
+    # ---------------------------------------------------------- connections
+
+    def connection_view(db: Session, conn: dict[str, Any], found: list[dict[str, Any]]) -> dict[str, Any]:
+        stored = connection_secrets(db, conn["id"])
+        _, missing = conns.environment(conn, stored)
+        names = conns.secret_names(conn)
+        return {**conn, "secrets": {name: bool(stored.get(name)) for name in names}, "missing": missing,
+                "runners": {item.get("runner"): conns.runner_problem(conn, item) for item in found},
+                "accounts": {item.get("runner"): conns.account_of(conn, item) for item in found}}
+
+    @api.get("/connections")
+    def list_connections(db: Session = Depends(get_db)) -> dict[str, Any]:
+        data = load_connections(db)
+        found = runners(db)
+        return {"default": data.get("default"), "items": [connection_view(db, item, found) for item in data["items"]],
+                "engines": conns.ENGINES, "auth": conns.AUTH, "auth_secrets": conns.AUTH_SECRETS,
+                "auth_variables": conns.AUTH_VARIABLES, "efforts": conns.EFFORTS, "thinking": conns.THINKING}
+
+    @api.put("/connections/{conn_id}")
+    def save_connection(conn_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        conn, errors = conns.normalize({**body, "id": conn_id})
+        if errors:
+            raise HTTPException(422, "; ".join(errors))
+        data = load_connections(db)
+        items = [item for item in data["items"] if item["id"] != conn_id]
+        position = next((index for index, item in enumerate(data["items"]) if item["id"] == conn_id), len(items))
+        items.insert(position, conn)
+        data["items"] = items
+        if body.get("make_default") or not data.get("default"):
+            data["default"] = conn_id
+        save_connections(db, data)
+        db.commit()
+        return connection_view(db, conn, runners(db))
+
+    @api.delete("/connections/{conn_id}")
+    def delete_connection(conn_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        data = load_connections(db)
+        if not any(item["id"] == conn_id for item in data["items"]):
+            raise HTTPException(404, "Підключення не знайдено")
+        if db.scalar(select(func.count()).select_from(AgentSession).where(AgentSession.connection == conn_id, AgentSession.status.in_(("queued", "running", "approval")))):
+            raise HTTPException(409, "Ним працюють сесії: спершу зупиніть їх")
+        data["items"] = [item for item in data["items"] if item["id"] != conn_id]
+        if data.get("default") == conn_id:
+            data["default"] = data["items"][0]["id"] if data["items"] else None
+        save_connections(db, data)
+        for row in db.scalars(select(LabSecret).where(LabSecret.name.like(f"{SECRET_PREFIX}{conn_id}.%"))):
+            db.delete(row)
+        db.commit()
+        return {"deleted": conn_id, "default": data.get("default")}
+
+    @api.put("/connections/{conn_id}/secrets")
+    def save_secrets(conn_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """Secrets of a connection: a value replaces, ``null`` removes, an empty string keeps; values are never returned."""
+        conn = find_connection(db, conn_id)
+        if conn is None:
+            raise HTTPException(404, "Підключення не знайдено")
+        allowed = set(conns.secret_names(conn))
+        unknown = sorted(set(body) - allowed)
+        if unknown:
+            raise HTTPException(422, f"Підключення не має секретів {', '.join(unknown)} (додайте їх у «Секретні змінні»)")
+        for name, value in body.items():
+            key = f"{SECRET_PREFIX}{conn_id}.{name}"
+            row = db.get(LabSecret, key)
+            if value is None:
+                if row:
+                    db.delete(row)
+            elif str(value).strip():
+                if row:
+                    row.value = str(value).strip()
+                else:
+                    db.add(LabSecret(name=key, value=str(value).strip(), description=f"Агенти ШІ, підключення {conn['title']}: {name}"))
+        db.commit()
+        return connection_view(db, conn, runners(db))
+
+    @api.get("/guide")
+    def guide() -> dict[str, Any]:
+        from pathlib import Path
+
+        path = Path(__file__).with_name("GUIDE.md")
+        return {"markdown": path.read_text(encoding="utf-8") if path.is_file() else "Інструкції немає."}
+
+    @api.get("/sessions")
+    def sessions(task: int | None = None, archived: bool = False, limit: int = 100, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        query = select(AgentSession).where(AgentSession.archived.is_(archived))
+        if task:
+            query = query.where(AgentSession.task_id == task)
+        rows = db.scalars(query.order_by(AgentSession.updated_at.desc()).limit(max(1, min(limit, 500)))).all()
+        return [_session_view(row) for row in rows]
+
+    @api.post("/sessions")
+    def create_session(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        prompt = _text(body.get("prompt"), 50000)
+        if not prompt:
+            raise HTTPException(422, "Напишіть, що має зробити агент")
+        values = settings(db)
+        contour = _text(body.get("contour"), 80) or "dev"
+        profile_for(db, values, contour)
+        conn = find_connection(db, _text(body.get("connection"), 40) or None)
+        if conn is None or not conn.get("enabled"):
+            raise HTTPException(422, "Підключення немає або воно вимкнене («Налаштування агентів»)")
+        effort = str(body.get("effort") or conn.get("effort") or "")
+        if effort not in conns.EFFORTS:
+            raise HTTPException(422, f"Effort: {', '.join(item for item in conns.EFFORTS if item)}")
+        task_id = int(body["task_id"]) if str(body.get("task_id") or "").isdigit() else None
+        task: dict[str, Any] = read_task(db, task_id) if task_id else {}
+        session = AgentSession(task_id=task_id, task_url=task.get("url"), contour=contour,
+                               title=_text(body.get("title"), 300) or task.get("title") or prompt[:120],
+                               context=task.get("description") or None, connection=conn["id"], effort=effort,
+                               model=_text(body.get("model"), 80) or conn.get("default_model") or "",
+                               mode=str(body.get("mode") or "plan"), status="queued")
+        db.add(session)
+        db.flush()
+        if task.get("error"):
+            add_event(db, session, "notice", {"text": f"Задачу #{task_id} не прочитано: {task['error']}"})
+        queue_turn(db, session, prompt, session.mode)
+        db.commit()
+        return _session_view(session)
+
+    @api.get("/sessions/{session_id}")
+    def session_detail(session_id: str, after: int = 0, db: Session = Depends(get_db)) -> dict[str, Any]:
+        session = get_session(db, session_id)
+        expire_approvals(db, float(settings(db).get("approval_timeout_min") or 60))
+        events = db.scalars(select(AgentEvent).where(AgentEvent.session_id == session.id, AgentEvent.seq > max(0, after))
+                            .order_by(AgentEvent.seq).limit(1000)).all()
+        tools = db.execute(select(AgentEvent.kind, AgentEvent.data, AgentEvent.at)
+                           .where(AgentEvent.session_id == session.id, AgentEvent.kind.in_(("tool_use", "tool_result")))
+                           .order_by(AgentEvent.seq)).all()
+        moments = db.scalars(select(AgentEvent.at).where(AgentEvent.session_id == session.id).order_by(AgentEvent.seq)).all()
+        turns = db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id).order_by(AgentTurn.created_at)).all()
+        approvals = db.scalars(select(AgentApproval).where(AgentApproval.session_id == session.id, AgentApproval.status == "pending")
+                               .order_by(AgentApproval.created_at)).all()
+        children = db.scalars(select(AgentSession).where(AgentSession.parent_id == session.id)).all()
+        title, _ = contour_info(db, session.contour)
+        db.commit()
+        return {
+            "session": {**_session_view(session), "contour_title": title, "context": session.context},
+            "events": [_event_view(event) for event in events],
+            "more": len(events) == 1000,
+            "turns": [_turn_view(turn) for turn in turns],
+            "approvals": [_approval_view(item) for item in approvals],
+            "files": logic.changed_files([{"kind": kind, "data": data, "at": at} for kind, data, at in tools]),
+            "time": logic.time_drafts(moments, str(settings(db).get("timezone") or "Europe/Kyiv")),
+            "forks": [_session_view(child) for child in children],
+            "limits": session_limits(db, session),
+            "work_dir": logic.work_dir(settings(db).get("task_root"), {"id": session.id, "task_id": session.task_id}),
+            "models": (find_connection(db, session.connection) or {}).get("models") or [],
+            "subscription": (find_connection(db, session.connection) or {}).get("auth") == "subscription",
+        }
+
+    def session_limits(db: Session, session: AgentSession) -> dict[str, Any]:
+        row = db.get(CenterSnapshot, lim.snapshot_id(session.connection or ""))
+        data = dict(row.data or {}) if row else {}
+        until = lim.blocked_until(data, _now())
+        return {"windows": lim.limits_view(data, _now()), "blocked_until": until.isoformat() if until else None,
+                "updated_at": data.get("updated_at")}
+
+    @api.get("/limits")
+    def all_limits(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        rows = db.scalars(select(CenterSnapshot).where(CenterSnapshot.id.like(lim.SNAPSHOT_PREFIX + "%"))).all()
+        out = []
+        for row in rows:
+            until = lim.blocked_until(dict(row.data or {}), _now())
+            out.append({"connection": row.id[len(lim.SNAPSHOT_PREFIX):], "windows": lim.limits_view(dict(row.data or {}), _now()),
+                        "blocked_until": until.isoformat() if until else None, "updated_at": (row.data or {}).get("updated_at")})
+        return out
+
+    @api.post("/limits/{conn_id}/release")
+    def release_limit(conn_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.28.0: «Спробувати зараз» - the queued turns of the connection go to the runner before the noted reset."""
+        row = db.get(CenterSnapshot, lim.snapshot_id(conn_id))
+        if row is None:
+            raise HTTPException(404, "Для цього підключення ліміт не зафіксовано")
+        row.data = lim.released(dict(row.data or {}), _now())
+        for turn in db.scalars(select(AgentTurn).where(AgentTurn.status == "queued")).all():
+            if (turn.waiting or "").startswith("Чекає відновлення ліміту"):
+                turn.waiting = None
+        db.commit()
+        return {"connection": conn_id, "blocked_until": None}
+
+    @api.post("/sessions/recount-costs")
+    def recount_costs(db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.22.0: the costs of the existing sessions from their finish events (before, totals were added up)."""
+        changed = 0
+        for session in db.scalars(select(AgentSession)).all():
+            finishes = db.scalars(select(AgentEvent).where(AgentEvent.session_id == session.id, AgentEvent.kind == "finish")
+                                  .order_by(AgentEvent.seq)).all()
+            costs = lim.recount([dict(event.data or {}) for event in finishes])
+            total = 0.0
+            for event, cost in zip(finishes, costs):
+                data = dict(event.data or {})
+                data.setdefault("cost_total", data.get("cost_usd") or 0)
+                data["cost_usd"] = cost
+                event.data = data
+                if event.turn_id:
+                    turn = db.get(AgentTurn, event.turn_id)
+                    if turn is not None:
+                        turn.cost_usd = cost
+                total += cost
+            if abs((session.cost_usd or 0) - total) > 1e-6:
+                changed += 1
+            session.cost_usd = round(total, 6)
+        db.commit()
+        return {"sessions_changed": changed}
+
+    @api.post("/sessions/{session_id}/messages")
+    def send(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        session = get_session(db, session_id)
+        prompt = _text(body.get("prompt"), 50000)
+        if not prompt:
+            raise HTTPException(422, "Порожнє повідомлення")
+        if session.archived:
+            raise HTTPException(409, "Сесію заархівовано")
+        model = _text(body.get("model"), 80)
+        if model and model != session.model:  # 1.22.0: the model of the next messages
+            allowed = (find_connection(db, session.connection) or {}).get("models") or []
+            if allowed and model not in allowed:
+                raise HTTPException(422, f"Модель {model} не дозволена підключенню: {', '.join(allowed)}")
+            session.model = model
+            add_event(db, session, "notice", {"text": f"Модель змінено: {model}"})
+        turn = queue_turn(db, session, prompt, str(body.get("mode") or session.mode))
+        db.commit()
+        return _turn_view(turn)
+
+    @api.post("/sessions/{session_id}/stop")
+    def stop(session_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        session = get_session(db, session_id)
+        stopped = 0
+        for turn in db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE))):
+            deny_pending(db, turn.id, "Зупинено людиною")
+            if turn.status == "queued":
+                turn.status, turn.finished_at = "stopped", _now()
+            else:
+                turn.stop_requested = True
+            stopped += 1
+        if not stopped:
+            raise HTTPException(409, "Агент нічого не виконує")
+        add_event(db, session, "status", {"status": "stop_requested"})
+        refresh_status(db, session)
+        db.commit()
+        return _session_view(session)
+
+    @api.post("/sessions/{session_id}/fork")
+    def fork(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """A new session that starts from this one's conversation (SDK fork); the original stays as it was."""
+        parent = get_session(db, session_id)
+        prompt = _text(body.get("prompt"), 50000)
+        if not prompt:
+            raise HTTPException(422, "Напишіть, що має зробити агент у новій гілці розмови")
+        if not parent.sdk_session_id:
+            raise HTTPException(409, "У сесії ще немає розмови агента, яку можна розгалузити")
+        contour = _text(body.get("contour"), 80) or parent.contour
+        profile_for(db, settings(db), contour)
+        child = AgentSession(task_id=parent.task_id, task_url=parent.task_url, context=parent.context, contour=contour,
+                             title=_text(body.get("title"), 300) or f"{parent.title} (гілка)", model=_text(body.get("model"), 80) or parent.model,
+                             connection=parent.connection, effort=str(body.get("effort") or parent.effort or ""),
+                             mode=str(body.get("mode") or parent.mode), sdk_session_id=parent.sdk_session_id,
+                             parent_id=parent.id, fork_pending=True, status="queued")
+        db.add(child)
+        db.flush()
+        add_event(db, child, "notice", {"text": f"Гілка сесії «{parent.title}»", "parent_id": parent.id})
+        queue_turn(db, child, prompt, child.mode)
+        db.commit()
+        return _session_view(child)
+
+    @api.post("/sessions/{session_id}/archive")
+    def archive(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        session = get_session(db, session_id)
+        flag = bool(body.get("archived", True))
+        if flag and session.status in ("queued", "running", "approval"):
+            raise HTTPException(409, "Спершу зупиніть агента")
+        session.archived = flag
+        db.commit()
+        return _session_view(session)
+
+    @api.post("/approvals/{approval_id}")
+    def decide(approval_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        item = db.get(AgentApproval, approval_id)
+        if item is None:
+            raise HTTPException(404, "Запит на схвалення не знайдено")
+        if item.status != "pending":
+            raise HTTPException(409, f"Уже вирішено: {item.status}")
+        decision = body.get("decision")
+        if decision not in ("allow", "deny"):
+            raise HTTPException(422, "decision: allow або deny")
+        mode_after = body.get("mode_after") if body.get("mode_after") in ("default", "acceptEdits") else None
+        answers, response = None, None
+        if item.tool == "AskUserQuestion" and decision == "allow":
+            # 0.2.2: the person's answers to the agent's questions; they reach Claude Code as the tool's input.
+            # Checked before anything changes: a refused answer leaves the question open.
+            try:
+                answers, response = logic.question_answers(item.input, body.get("answers"), body.get("response"))
+            except ValueError as error:
+                raise HTTPException(422, str(error)) from None
+        session = db.get(AgentSession, item.session_id)
+        remembered = None
+        if isinstance(body.get("remember"), dict):
+            # 1.16.0: «Дозволити й запам'ятати» - the answer becomes a rule of the permission engine for next time
+            try:
+                rule_data = policy_store.clean_rule({"contour": session.contour if session else "*", "priority": 100,
+                                                     **body["remember"], "decision": decision})
+            except (ValueError, TypeError) as error:
+                raise HTTPException(422, f"Правило: {error}") from None
+            remembered = AgentRule(**rule_data, source="person")
+            db.add(remembered)
+            db.flush()
+        item.status, item.decided_at = decision, _now()
+        item.message = _text(body.get("message"), 4000) or None
+        item.mode_after = mode_after if decision == "allow" else None
+        if answers is not None:
+            item.input = {**(item.input or {}), "answers": answers, **({"response": response} if response else {})}
+        policy_store.record(db, item.tool, policy_store.subject(item.tool, item.input), {
+            "decision": decision, "layer": "людина", "reason": item.message or ("запам'ятано правилом" if remembered else "рішення людини"),
+            "rule_id": remembered.id if remembered else None, "steps": (item.policy or {}).get("steps") or []},
+            contour=session.contour if session else "", session_id=item.session_id, turn_id=item.turn_id)
+        if session is not None:
+            if mode_after:
+                session.mode = mode_after
+            add_event(db, session, "approval", {"id": item.id, "tool": item.tool, "decision": decision,
+                                                "message": item.message, "mode_after": item.mode_after,
+                                                **({"answers": answers} if answers else {}),
+                                                **({"response": response} if response else {})}, item.turn_id)
+            refresh_status(db, session)
+        db.commit()
+        return {**_approval_view(item), "rule": policy_store.rule_view(remembered) if remembered else None}
+
+    # ---------------------------------------------------------- permission engine (1.16.0): rules, a check, the audit
+
+    @api.get("/policy/rules")
+    def policy_rules(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        if policy_store.ensure_seeds(db):
+            db.commit()
+        rows = db.scalars(select(AgentRule).order_by(AgentRule.priority.desc(), AgentRule.kind, AgentRule.title))
+        return [policy_store.rule_view(row) for row in rows]
+
+    @api.post("/policy/rules")
+    def policy_add(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        try:
+            data = policy_store.clean_rule(body)
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from None
+        row = AgentRule(**data, source="person")
+        db.add(row)
+        db.commit()
+        return policy_store.rule_view(row)
+
+    @api.put("/policy/rules/{rule_id}")
+    def policy_save(rule_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        row = db.get(AgentRule, rule_id)
+        if row is None:
+            raise HTTPException(404, "Правило не знайдено")
+        try:
+            data = policy_store.clean_rule({**policy_store.rule_view(row), **body})
+        except (ValueError, TypeError) as error:
+            raise HTTPException(422, str(error)) from None
+        for key, value in data.items():
+            setattr(row, key, value)
+        row.updated_at = _now()
+        db.commit()
+        return policy_store.rule_view(row)
+
+    @api.delete("/policy/rules/{rule_id}")
+    def policy_delete(rule_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        row = db.get(AgentRule, rule_id)
+        if row is None:
+            raise HTTPException(404, "Правило не знайдено")
+        db.delete(row)
+        db.commit()
+        return {"deleted": rule_id}
+
+    @api.post("/policy/rules/seed")
+    def policy_seed(db: Session = Depends(get_db)) -> dict[str, Any]:
+        added = policy_store.ensure_seeds(db, force=True)
+        db.commit()
+        return {"added": added}
+
+    @api.post("/policy/check")
+    def policy_check(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """What the engine would decide on a call, without the audit: for trying rules in the UI."""
+        tool = str(body.get("tool") or "Bash")
+        tool_input = body.get("input") if isinstance(body.get("input"), dict) else {"command": str(body.get("command") or "")}
+        values = settings(db)
+        profile = profile_for(db, values, str(body.get("contour") or "dev"))
+        work = str(body.get("work_dir") or "") or None
+        if not work and (body.get("task_id") or body.get("session_id")):
+            work = logic.work_dir(values.get("task_root"), {"task_id": body.get("task_id"), "id": str(body.get("session_id") or "")})
+        result = policy_store.decide(db, values, profile, tool, tool_input, cwd=str(body.get("cwd") or values.get("cwd") or "") or None, log=False,
+                                     work_dir=work)
+        db.commit()
+        return result
+
+    @api.get("/policy/decisions")
+    def policy_decisions(limit: int = 200, decision: str | None = None, session: str | None = None, rule: str | None = None,
+                         db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        query = select(AgentDecision).order_by(AgentDecision.id.desc()).limit(max(1, min(limit, 1000)))
+        if decision:
+            query = query.where(AgentDecision.decision == decision)
+        if session:
+            query = query.where(AgentDecision.session_id == session)
+        if rule:
+            query = query.where(AgentDecision.rule_id == rule)
+        return [policy_store.decision_view(row) for row in db.scalars(query)]
+
+    # ---------------------------------------------------------- for the runner on the host (token of an Aftertime agent)
+
+    @api.post("/runner/hello")
+    def hello(body: dict[str, Any], db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        running = {str(item) for item in body.get("running") or []}
+        for turn in db.scalars(select(AgentTurn).where(AgentTurn.status == "running", AgentTurn.runner == agent.name)):
+            if turn.id not in running:
+                finish_turn(db, turn, {"status": "error", "error": "Ранер перезапущено, повідомлення перервано"})
+        engines = body.get("engines") if isinstance(body.get("engines"), dict) else {"claude": body.get("sdk_version")} if body.get("sdk_version") else {}
+        data = {"runner": agent.name, "host": _text(body.get("host"), 200), "sdk_version": _text(body.get("sdk_version"), 40),
+                "cli_version": _text(body.get("cli_version"), 80), "cli_path": _text(body.get("cli_path"), 300),
+                "bundled_cli": _text(body.get("bundled_cli"), 80), "python": _text(body.get("python"), 40),
+                "runner_version": _text(body.get("version"), 40), "slots": body.get("slots"), "active": sorted(running),
+                "sdk_error": _text(body.get("sdk_error"), 500) or None, "env_api_key": bool(body.get("env_api_key")),
+                "os_user": _text(body.get("os_user"), 120), "claude_config_dir": _text(body.get("claude_config_dir"), 300),
+                "claude_login": bool(body.get("claude_login")), "claude_auth": _text(body.get("claude_auth"), 40) or None,
+                # 1.28.0: the accounts - of the runner user and of the account folders of the connections
+                "claude_email": _text(body.get("claude_email"), 200) or None, "claude_plan": _text(body.get("claude_plan"), 40) or None,
+                "claude_logins": {_text(key, 400): {"login": bool((value or {}).get("login")), "email": _text((value or {}).get("email"), 200) or None,
+                                                    "plan": _text((value or {}).get("plan"), 40) or None, "missing": bool((value or {}).get("missing"))}
+                                  for key, value in list((body.get("claude_logins") or {}).items())[:20] if isinstance(value, dict)},
+                "home": _text(body.get("home"), 300),
+                "engines": {str(key)[:20]: str(value or "")[:60] for key, value in engines.items()}}
+        key = RUNNER_PREFIX + agent.name
+        row = db.get(CenterSnapshot, key)
+        if row is None:
+            db.add(CenterSnapshot(id=key, data=data, received_at=_now()))
+        else:
+            row.data, row.received_at = data, _now()
+        expire_approvals(db, float(settings(db).get("approval_timeout_min") or 60))
+        db.commit()
+        values = settings(db)
+        # 1.28.0: the account folders of the connections - the runner reports who is signed in to each of them
+        dirs = sorted({str(item.get("config_dir")) for item in load_connections(db)["items"] if item.get("config_dir")})
+        return {"max_parallel": int(values.get("max_parallel") or 2), "config_dirs": dirs}
+
+    @api.post("/runner/claim")
+    def claim(db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any] | None:
+        values = settings(db)
+        row = db.get(CenterSnapshot, RUNNER_PREFIX + agent.name)
+        turn = claim_turn(db, agent.name, values, dict(row.data or {}) if row else None)
+        if turn is None:
+            db.commit()
+            return None
+        session = db.get(AgentSession, turn.session_id)
+        title, _ = contour_info(db, session.contour)
+        profile = profile_for(db, values, session.contour)
+        conn = find_connection(db, session.connection)
+        env, _ = conns.environment(conn, connection_secrets(db, conn["id"]))
+        session_data = {"id": session.id, "task_id": session.task_id, "task_url": session.task_url, "title": session.title, "context": session.context}
+        work = logic.work_dir(values.get("task_root"), session_data)
+        if work:
+            env = {**env, "TEMP": work, "TMP": work}
+        add_event(db, session, "notice", {"text": f"Підключення «{conn['title']}» · модель {session.model or 'типова'}"
+                                                  + (f" · effort {session.effort}" if session.effort else "")}, turn.id)
+        db.commit()
+        sources = [part for part in re.split(r"[\s,;]+", str(values.get("setting_sources") or "")) if part in ("user", "project", "local")]
+        return {
+            "turn_id": turn.id, "session_id": session.id, "prompt": turn.prompt, "mode": turn.mode,
+            "model": session.model or conn.get("default_model") or None, "resume": session.sdk_session_id, "fork": session.fork_pending,
+            "cwd": values.get("cwd"), "setting_sources": sources, "profile": profile,
+            # 1.20.0: paragraphs of other plugins (extension point agent_prompt), e.g. the mockups of the task
+            "system_append": logic.system_append(session_data, title, profile, work,
+                                                 hooks.agent_prompt(db, {**session_data, "contour": session.contour}, profile)),
+            "work_dir": work,
+            "max_turns": int(values.get("max_turns") or 80),
+            "approval_timeout_s": int(float(values.get("approval_timeout_min") or 60) * 60),
+            "connection": {key: conn.get(key) for key in ("id", "title", "engine", "auth", "fallback_model", "thinking",
+                                                          "max_budget_usd", "cli_path", "command", "trusted")},
+            "effort": session.effort or None,
+            "env": env,
+        }
+
+    def runner_turn(db: Session, turn_id: str, agent: LabAgent) -> AgentTurn:
+        turn = db.get(AgentTurn, turn_id)
+        if turn is None or turn.runner != agent.name:
+            raise HTTPException(404, "Повідомлення не знайдено або його виконує інший ранер")
+        return turn
+
+    @api.post("/runner/turns/{turn_id}/events")
+    def events(turn_id: str, body: dict[str, Any], db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        turn = runner_turn(db, turn_id, agent)
+        session = db.get(AgentSession, turn.session_id)
+        for item in (body.get("events") or [])[:500]:
+            kind = _text(item.get("kind"), 30) or "system"
+            at = None
+            if item.get("at"):
+                try:
+                    at = datetime.fromisoformat(str(item["at"]).replace("Z", "+00:00"))
+                except ValueError:
+                    at = None
+            data = item.get("data") if isinstance(item.get("data"), dict) else {"value": item.get("data")}
+            add_event(db, session, kind, data, turn.id, at)
+            if kind == "tool_result" and turn.lock and data.get("tool_use_id"):
+                release_call_lock(db, session, turn, str(data["tool_use_id"]), settings(db))
+            if kind == "limit":  # 1.22.0: rate_limit_event of Claude Code - the latest per connection
+                row = db.get(CenterSnapshot, lim.snapshot_id(session.connection or ""))
+                merged = lim.merge_limit(dict(row.data or {}) if row else None, data, session.id, _now())
+                if row is None:
+                    db.add(CenterSnapshot(id=lim.snapshot_id(session.connection or ""), data=merged))
+                else:
+                    row.data = merged
+        if body.get("sdk_session_id"):
+            session.sdk_session_id, session.fork_pending = _text(body["sdk_session_id"], 80), False
+        if turn.status == "running":
+            refresh_status(db, session)
+        db.commit()
+        return {"stop": turn.stop_requested or turn.status != "running"}
+
+    @api.post("/runner/turns/{turn_id}/approvals")
+    def ask(turn_id: str, body: dict[str, Any], db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        turn = runner_turn(db, turn_id, agent)
+        if turn.status != "running" or turn.stop_requested:
+            return {"id": None, "status": "deny", "message": "Повідомлення зупинено", "stop": True}
+        item = AgentApproval(session_id=turn.session_id, turn_id=turn.id, tool=_text(body.get("tool"), 200),
+                             tool_use_id=_text(body.get("tool_use_id"), 80) or None,
+                             input=logic.clip(body.get("input") if isinstance(body.get("input"), dict) else {"value": body.get("input")}),
+                             description=_text(body.get("description"), 2000) or None,
+                             policy=logic.clip(body.get("policy")) if isinstance(body.get("policy"), dict) else None)
+        db.add(item)
+        db.flush()
+        session = db.get(AgentSession, turn.session_id)
+        add_event(db, session, "approval_request", {"id": item.id, "tool": item.tool, "tool_use_id": item.tool_use_id}, turn.id)
+        refresh_status(db, session)
+        db.commit()
+        return {"id": item.id, "status": "pending"}
+
+    @api.post("/runner/turns/{turn_id}/decide")
+    def runner_decide(turn_id: str, body: dict[str, Any], db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        """1.16.0: the permission engine decides a call before a person is asked (``allow``/``deny``/``ask``)."""
+        turn = runner_turn(db, turn_id, agent)
+        session = db.get(AgentSession, turn.session_id)
+        values = settings(db)
+        profile = profile_for(db, values, session.contour if session else "dev")
+        tool = _text(body.get("tool"), 200)
+        if logic.lock_call(profile, tool):  # 1.28.0: one session at a time for calls that touch everybody
+            holder = db.scalars(select(AgentTurn).where(AgentTurn.status == "running", AgentTurn.lock == profile["lock"],
+                                                        AgentTurn.id != turn.id)).first()
+            if holder is not None:
+                other = db.get(AgentSession, holder.session_id)
+                reason = (f"ресурс {profile['lock']} зайнятий: такий виклик зараз виконує сесія «{other.title if other else holder.session_id}». "
+                          "Зроби іншу частину роботи й повтори виклик пізніше")
+                add_event(db, session, "policy", {"tool": tool, "decision": "deny", "layer": "lock", "reason": reason}, turn.id)
+                db.commit()
+                return {"decision": "deny", "layer": "lock", "reason": reason, "rule_id": None, "rule": None, "steps": [], "suggest": None, "analysis": None}
+            turn.lock = profile["lock"]
+        files = {str(path): str(text)[:policy.MAX_SCRIPT] for path, text in (body.get("files") or {}).items()} if isinstance(body.get("files"), dict) else None
+        work = logic.work_dir(values.get("task_root"), {"id": session.id, "task_id": session.task_id}) if session else None
+        result = policy_store.decide(db, values, profile, _text(body.get("tool"), 200), body.get("input"), cwd=body.get("cwd") or None,
+                                     files=files, temp=[str(item) for item in body.get("temp") or []], session_id=turn.session_id, turn_id=turn.id,
+                                     work_dir=work)
+        if result.get("decision") == "deny" and logic.lock_call(profile, tool):
+            turn.lock = None
+        db.commit()
+        return {key: result[key] for key in ("decision", "layer", "reason", "rule_id", "rule", "steps", "suggest", "analysis")}
+
+    @api.get("/runner/approvals/{approval_id}")
+    def approval_state(approval_id: str, db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        item = db.get(AgentApproval, approval_id)
+        if item is None:
+            raise HTTPException(404, "Запит на схвалення не знайдено")
+        turn = runner_turn(db, item.turn_id, agent)
+        expire_approvals(db, float(settings(db).get("approval_timeout_min") or 60))
+        db.commit()
+        return {"id": item.id, "status": item.status, "message": item.message, "mode_after": item.mode_after,
+                "answers": (item.input or {}).get("answers") if item.tool == "AskUserQuestion" else None,
+                "response": (item.input or {}).get("response") if item.tool == "AskUserQuestion" else None,
+                "stop": turn.stop_requested or turn.status != "running"}
+
+    @api.post("/runner/turns/{turn_id}/finish")
+    def finish(turn_id: str, body: dict[str, Any], db: Session = Depends(get_db), agent: LabAgent = Depends(require_agent)) -> dict[str, Any]:
+        turn = runner_turn(db, turn_id, agent)
+        if turn.status != "running":
+            return _turn_view(turn)
+        finish_turn(db, turn, body, settings(db))
+        db.commit()
+        return _turn_view(turn)
+
+    return api
