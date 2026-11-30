@@ -230,3 +230,17 @@
 .scenario.playing > summary { color: #1e88e5; }
 .scenario li.now { color: #1e88e5; font-weight: bold; }
 .scenario li.done { color: #2e7d32; }
+/* mockups 0.5.0: tab colored by conditional appearance of its page; standard number input of 1C (ПоказатьВводЧисла) */
+.mf-window .mf-tabs button.st-green, .mf-window .mf-tabs button.st-green.on { background: #d9f2d0 !important; border-color: #6cbf4f !important; color: #1f5f12 !important; }
+.mf-window .mf-tabs button.st-yellow, .mf-window .mf-tabs button.st-yellow.on { background: #fff1b3 !important; border-color: #e0b800 !important; color: #6b4e00 !important; }
+.mf-window .mf-tabs button.st-red, .mf-window .mf-tabs button.st-red.on { background: #ffd6d2 !important; border-color: #d32f2f !important; color: #a21b12 !important; }
+.mf-window .mf-tabs button.st-gray, .mf-window .mf-tabs button.st-gray.on { background: #ececec !important; border-color: #bdbdbd !important; color: #757575 !important; }
+.mf-window .mf-tabs button.on[class*="st-"] { font-weight: bold; box-shadow: inset 0 -3px 0 #4d4d4d; }
+.mf-window { position: relative; }
+.mf-dialog-back { position: absolute; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .18); }
+.mf-dialog { min-width: 280px; background: #fff; border: 1px solid #9e9e9e; border-radius: 4px; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); }
+.mf-dialog-body { display: flex; flex-direction: column; gap: 10px; padding: 8px 12px 12px; }
+.mf-window .mf-dialog input.mf-dialog-input { height: 28px; padding: 0 8px; border: 1px solid #b8b8b8; border-radius: 3px; font: inherit; font-size: 15px; text-align: right;
+  background: #fff; color: #222; }  /* 1.40.0: the dark input style of Aftertime made the number invisible */
+.mf-dialog-error { color: #c62828; font-size: 12px; }
+.mf-dialog-buttons { display: flex; gap: 8px; justify-content: flex-end; }

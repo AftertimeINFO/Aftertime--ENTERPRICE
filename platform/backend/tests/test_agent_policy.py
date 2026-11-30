@@ -159,6 +159,30 @@ def test_powershell_writes_into_the_task_folder_are_allowed():
         assert ps(command)["decision"] == "ask", command
 
 
+def test_dotnet_write_into_the_task_folder_and_the_script_it_runs():
+    """1.47.1 (вимога користувача 30.11, #26089 14:00): ``[IO.File]::WriteAllText($p, …)`` into the task folder asked a
+    person every time; the script run by ``-File $p`` is decided by its text (the runner sends it)."""
+    task = r"D:\DEV2\Task\26089"
+
+    def ps(command, files=None):
+        return policy.decide("PowerShell", {"command": command}, "dev", "write", policy.SEEDS, profile=DEV, scratch=[task],
+                             cwd=r"D:\DEV2", files=files)
+
+    agent = (r"$p='D:\DEV2\Task\26089\timing.ps1'; $s=[IO.File]::ReadAllText($p); "
+             '$s=$s.Replace("@(Read-SkiQuery \'ВЫБРАТЬ ЕСТЬNULL","@(Read-SkiQueryP \'ВЫБРАТЬ ЕСТЬNULL"); '
+             r"[IO.File]::WriteAllText($p,$s,[Text.UTF8Encoding]::new($true)); & C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe "
+             r"-NoProfile -ExecutionPolicy Bypass -File $p 2>&1 | Select-Object -First 30")
+    reading = ". 'D:\\DEV2\\E2E\\vanessa\\lib\\SkiCom.ps1'\n$db = Open-SkiDb\ntry { $d = Invoke-Ski $mod 'ДанныеОстатков' @($hall) } finally { Close-SkiDb $db }"
+    allowed = ps(agent, {task + r"\timing.ps1": reading})
+    assert allowed["decision"] == "allow", allowed["steps"]
+    assert any(item["layer"] == "тимчасова тека" for item in allowed["steps"])
+    assert ps(agent, {task + r"\timing.ps1": reading + "\n$o.Записать()"})["decision"] == "ask"  # the script writes 1С
+    for command in (r"[IO.File]::WriteAllText('D:\DEV2\CLAUDE.md', 'x')", r"[System.IO.File]::AppendAllText($q, 'x')",
+                    r"$p='D:\DEV2\Task\26089\..\..\x.txt'; [IO.File]::WriteAllText($p, 'x')"):
+        assert ps(command)["decision"] == "ask", command
+    assert ps(r"[System.IO.File]::AppendAllLines('D:\DEV2\Task\26089\log.txt', $lines)")["decision"] == "allow"
+
+
 def test_edt_is_allowed_by_kind_of_operation_not_by_object():
     # session #26089 (29.11): create_metadata, modify_metadata, write_module_source - each asked a person separately
     for tool in ("mcp__edt__create_metadata", "mcp__edt__modify_metadata", "mcp__edt__write_module_source", "mcp__edt__set_breakpoint"):
@@ -222,6 +246,32 @@ def test_posix_tmp_of_git_bash_is_the_temp_folder():
     assert answer["decision"] == "allow", answer["steps"]
     assert any(item["layer"] == "тимчасова тека" and "core_dev/tmp" not in item["subject"] for item in answer["steps"])
     assert policy.posix_temp("/tmp", [TEMP]) == policy.norm_path(TEMP) and policy.posix_temp("/etc/x", [TEMP]) is None
+
+
+def test_python_writes_by_a_name_of_one_literal():
+    """1.45.0 (вимога користувача 30.11, сесія #26089 12:36): ``p='podbor-check.ps1'`` … ``open(p,'w')`` in the task folder
+    is a write like ``open('podbor-check.ps1','w')`` - decided by the path, not asked as «open для запису»."""
+    temp = TEMP.replace("\\", "/")
+    code = "p='podbor-check.ps1'\ns=open(p,encoding='utf-8').read()\ns=s.replace('a','b')\nopen(p,'w',encoding='utf-8').write(s)"
+    made = decide(f"cd {temp}/26089 && python - <<'EOF'\n{code}\nEOF")
+    assert made["decision"] == "allow", made["steps"]
+    assert any(item["layer"] == "тимчасова тека" and "podbor-check.ps1" in item["subject"] for item in made["steps"])
+    # a name given twice, changed, or a parameter is not known: a person decides
+    for code in ("p='a.txt'\np='b.txt'\nopen(p,'w')", "p='a.txt'\np+='x'\nopen(p,'w')", "def f(p='a.txt'):\n    open(p,'w')",
+                 "for p in ['a.txt']:\n    open(p,'w')"):
+        answer = decide(f"cd {temp}/26089 && python - <<'EOF'\n{code}\nEOF")
+        assert answer["decision"] == "ask" and "open для запису" in answer["reason"], (code, answer["steps"])
+    outside = decide("cd /d/DEV2/EDT && python - <<'EOF'\np='x.bsl'\nopen(p,'w').write('x')\nEOF")
+    assert outside["decision"] == "ask" and "open для запису" not in outside["reason"], outside["steps"]
+
+
+def test_path_rule_of_a_task_folder_is_for_all_tasks():
+    """1.45.0 (вимога користувача 30.11): a rule is offered for every task first, not for the folder of one task."""
+    answer = decide("touch /d/Work/Task/26089/x.txt")
+    patterns = [draft["pattern"] for draft in answer["suggest"] if draft["kind"] == "path"]
+    assert patterns == ["d:/work/task/*/**", "d:/work/task/26089/**"], answer["suggest"]
+    plain = decide("touch /d/Work/x/y.txt")["suggest"]
+    assert [draft["pattern"] for draft in plain if draft["kind"] == "path"] == ["d:/work/x/**"], plain
 
 
 def test_fewer_questions_for_reading_work_of_session_26089():

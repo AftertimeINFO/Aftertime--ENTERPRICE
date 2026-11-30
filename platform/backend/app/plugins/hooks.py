@@ -12,6 +12,14 @@ Points:
 - ``agent_prompt(db, session, profile) -> str | None`` - a paragraph added to the system prompt of an agent session of the
   plugin «Агенти ШІ» (after the line about the task folder; contract agreed with the agents plugin 2026-11-29).
   ``session`` is the session dict (``task_id``, ``title``, ``context``, ``contour`` …), ``profile`` - the contour profile.
+- ``agent_session_created(db, session) -> None`` (1.32.0) - an agent session was created for a task (not a fork); called
+  after the session is committed. A contribution starts its own work (e.g. the hook «Розробка» moves the task in Bitrix24).
+- ``agent_policy(db, session, tool, tool_input) -> dict | None`` (1.32.0) - a decision on a tool call before the
+  permission engine: ``{"decision": "allow"|"deny"|"ask", "reason": "…"}`` or ``None`` (no opinion). The first plugin with
+  a decision wins; ``deny`` from any plugin is final. Used by the hooks plugin: the update of the infobase goes through
+  Aftertime, not EDT-MCP directly.
+- ``agent_files(db, session) -> list[dict]`` (1.39.0) - files the agent of a task gets in its task folder before each
+  message: ``{"id", "name", "size", "data" (base64), "source"}``; e.g. the attachments of the Bitrix24 task (devportal).
 
 A contribution of a disabled plugin is skipped; one that fails is skipped too and its error is kept for the plugin list:
 a broken plugin must not break an agent session.
@@ -25,7 +33,8 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-POINTS = ("agent_prompt",)
+POINTS = ("agent_prompt", "agent_session_created", "agent_policy", "agent_files")
+MAX_AGENT_FILES = 50
 MAX_PARAGRAPH = 6000
 
 _registry: dict[str, list[tuple[str, Callable[..., Any]]]] = defaultdict(list)
@@ -67,3 +76,60 @@ def agent_prompt(db: Session, session: dict[str, Any], profile: dict[str, Any]) 
         if text and str(text).strip():
             paragraphs.append(str(text).strip()[:MAX_PARAGRAPH])
     return paragraphs
+
+
+def _each(db: Session, point: str):
+    for plugin_id, fn in _registry.get(point, []):
+        if _enabled(db, plugin_id):
+            yield plugin_id, fn
+
+
+def agent_session_created(db: Session, session: dict[str, Any]) -> None:
+    """1.32.0: tell the enabled plugins that an agent session was created for a task; a failure only is kept."""
+    for plugin_id, fn in _each(db, "agent_session_created"):
+        try:
+            fn(db, session)
+        except Exception as error:  # noqa: BLE001 - a plugin must not break the creation of a session
+            errors[f"{plugin_id}:agent_session_created"] = f"{type(error).__name__}: {error}"
+            log.warning("agent_session_created of plugin %s failed: %s", plugin_id, error)
+
+
+def agent_policy(db: Session, session: dict[str, Any], tool: str, tool_input: Any) -> dict[str, Any] | None:
+    """1.32.0: the decision of a plugin on a tool call (``deny`` of any plugin wins, else the first decision), or None."""
+    found: dict[str, Any] | None = None
+    for plugin_id, fn in _each(db, "agent_policy"):
+        try:
+            answer = fn(db, session, tool, tool_input)
+        except Exception as error:  # noqa: BLE001
+            errors[f"{plugin_id}:agent_policy"] = f"{type(error).__name__}: {error}"
+            log.warning("agent_policy of plugin %s failed: %s", plugin_id, error)
+            continue
+        if not isinstance(answer, dict) or answer.get("decision") not in ("allow", "deny", "ask"):
+            continue
+        answer = {**answer, "plugin": plugin_id}
+        if answer["decision"] == "deny":
+            return answer
+        found = found or answer
+    return found
+
+
+def agent_files(db: Session, session: dict[str, Any]) -> list[dict[str, Any]]:
+    """1.39.0: files of the enabled plugins for the agent of a session (at most MAX_AGENT_FILES, names unique)."""
+    found: list[dict[str, Any]] = []
+    names: set[str] = set()
+    for plugin_id, fn in _each(db, "agent_files"):
+        try:
+            items = fn(db, session) or []
+        except Exception as error:  # noqa: BLE001 - a plugin must not break the agent
+            errors[f"{plugin_id}:agent_files"] = f"{type(error).__name__}: {error}"
+            log.warning("agent_files of plugin %s failed: %s", plugin_id, error)
+            continue
+        for item in items:
+            if not isinstance(item, dict) or not item.get("name") or len(found) >= MAX_AGENT_FILES:
+                continue
+            name = str(item["name"])
+            if name.lower() in names:
+                name = f"{item.get('id') or len(found)}-{name}"
+            names.add(name.lower())
+            found.append({**item, "name": name, "plugin": plugin_id})
+    return found

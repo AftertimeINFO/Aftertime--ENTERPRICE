@@ -23,7 +23,7 @@ from app.db import engine
 
 app = FastAPI(
     title="Aftertime Platform API",
-    version="1.29.0",
+    version="1.52.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(

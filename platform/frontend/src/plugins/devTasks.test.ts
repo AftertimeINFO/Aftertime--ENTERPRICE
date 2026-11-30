@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentMark, agentMarkTitle, bbText, sessionsByTask } from "./devTasks";
+import { agentMark, agentMarkTitle, bbText, blinks, sessionWait, sessionsByTask } from "./devTasks";
 
 describe("tasks view", () => {
   it("colours the agent icon by the task and the agent", () => {
@@ -28,5 +28,34 @@ describe("agent waiting for a person (1.19.0)", () => {
     expect(mark).toEqual({ state: "idle", running: false, asking: true });
     expect(agentMarkTitle(mark)).toMatch(/чекає вашої відповіді/);
     expect(agentMark([{ status: "running" }], true).asking).toBe(false);
+  });
+});
+
+describe("agent finished its turn (1.34.0)", () => {
+  it("blinks when the agent of an open task ended its turn and nothing else is shown", () => {
+    const mark = agentMark([{ status: "idle" }], true);
+    expect(mark.finished).toBe(true);
+    expect(blinks(mark)).toBe(true);
+    expect(agentMarkTitle(mark)).toMatch(/завершив роботу/);
+    expect(blinks(agentMark([{ status: "idle" }], false))).toBe(false);
+    expect(blinks(agentMark([{ status: "idle" }, { status: "running" }], true))).toBe(false);
+    expect(blinks(agentMark([{ status: "idle" }, { status: "approval" }], true))).toBe(false);
+    expect(blinks(agentMark([{ status: "idle" }, { status: "queued" }], true))).toBe(false);
+    expect(blinks(agentMark([{ status: "stopped" }], true))).toBe(false);
+    expect(blinks({ state: "idle", running: false, finished: true })).toBe(true);
+  });
+});
+
+describe("agent waiting in the queue (1.30.0)", () => {
+  it("is yellow in the queue and orange at the limit of Claude, not «working»", () => {
+    expect(sessionWait({ status: "queued", wait: "queue" })).toBe("queue");
+    expect(sessionWait({ status: "queued" })).toBe("queue");
+    expect(sessionWait({ status: "queued", wait: "limit" })).toBe("limit");
+    expect(sessionWait({ status: "running", wait: "limit" })).toBeUndefined();
+    const limit = agentMark([{ status: "queued", wait: "limit" }], true);
+    expect(limit).toEqual({ state: "idle", running: false, asking: false, waiting: "limit" });
+    expect(agentMarkTitle(limit)).toMatch(/ліміту Claude/);
+    expect(agentMark([{ status: "queued", wait: "limit" }, { status: "queued", wait: "queue" }], true).waiting).toBe("queue");
+    expect(agentMark([{ status: "running" }, { status: "queued" }], true)).toMatchObject({ running: true, waiting: "queue" });
   });
 });

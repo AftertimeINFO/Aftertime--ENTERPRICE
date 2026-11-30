@@ -14,6 +14,9 @@ TEXT_LIMIT = 20_000
 # System messages that are progress counters, not events of the session: the CLI sends ``thinking_tokens`` every few
 # tokens of thinking (249 of 359 events of the first live session), the interface shows none of them.
 NOISE_SUBTYPES = {"thinking_tokens"}
+# 0.9.1: ids of background shells seen started - their completion is named «Фонова команда», not «Підагент»
+# (TaskNotificationMessage carries no task type).
+SHELL_TASKS: set[str] = set()
 
 
 def now() -> str:
@@ -96,9 +99,15 @@ def events_of(message: Any) -> tuple[list[dict[str, Any]], str | None]:
     elif name == "TaskStartedMessage" and getattr(message, "task_type", None) in ("local_agent", "local_workflow"):
         out.append(_event("notice", {"text": f"Підагент запущено: {getattr(message, 'description', '') or message.task_id}",
                                      "task_id": message.task_id}))
+    elif name == "TaskStartedMessage" and getattr(message, "task_type", None) == "local_bash":  # 0.9.1: the turn waits for it
+        SHELL_TASKS.add(message.task_id)
+        out.append(_event("notice", {"text": f"Фонова команда запущена: {getattr(message, 'description', '') or message.task_id}",
+                                     "task_id": message.task_id}))
     elif name == "TaskNotificationMessage":
         summary = str(getattr(message, "summary", "") or "")
-        out.append(_event("notice", {"text": f"Підагент завершився ({message.status})" + (f": {_short(summary, 500)}" if summary else ""),
+        who = "Фонова команда завершилась" if getattr(message, "task_id", None) in SHELL_TASKS else "Підагент завершився"
+        SHELL_TASKS.discard(getattr(message, "task_id", None))
+        out.append(_event("notice", {"text": f"{who} ({message.status})" + (f": {_short(summary, 500)}" if summary else ""),
                                      "task_id": message.task_id}))
     elif name == "RateLimitEvent":  # 0.5.0: the Claude account limits (window, used part, reset) for Aftertime
         info = getattr(message, "rate_limit_info", None)

@@ -1,22 +1,33 @@
 """Plugin «Задачі Bitrix24» (devportal 0.1.0, Aftertime 1.9.0): tasks by type and time by day, read-only.
 
 Bitrix24 is the source of the tasks; this plugin only reads it through an incoming webhook (a secret the person enters
-in the plugin settings). Nothing is written to Bitrix24 here.
+in the plugin settings). Written to Bitrix24 are only the messages a person sends from the task card; since 0.7.0 they
+are kept in the outbox of the plugin and sent again until Bitrix24 takes them (a tick by each one in the card).
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
+import mimetypes
 import re
+import threading
 import time
+import uuid
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import SessionLocal, get_db
+from app.plugins import hooks as points
+from app.plugins.records import RecordStore
+from app.services.reports import reports_dir
 
 TYPES = [
     ("incident", "Інциденти", re.compile(r"^\s*\[\s*(INCIDENT|INDICENT|INCIDENTS)\s*\]", re.I)),
@@ -182,7 +193,7 @@ def summarize_time(entries: list[dict[str, Any]], tasks: dict[int, dict[str, Any
 
 COMMENT_LIMIT = 200
 DETAIL_SELECT = ["DESCRIPTION", "CHAT_ID", "ACCOMPLICES", "AUDITORS", "PRIORITY", "TIME_ESTIMATE", "START_DATE_PLAN",
-                 "END_DATE_PLAN", "DATE_START", "TAGS"]
+                 "END_DATE_PLAN", "DATE_START", "TAGS", "UF_TASK_WEBDAV_FILES"]
 PRIORITY_TITLES = {0: "низький", 1: "звичайний", 2: "високий"}
 
 
@@ -219,6 +230,34 @@ def parameters(task: dict[str, Any]) -> dict[str, Any]:
             "tags": [str(item.get("title") or "") for item in (tags.values() if isinstance(tags, dict) else tags or []) if isinstance(item, dict)]}
 
 
+# 0.9.0 (Aftertime 1.37.0): the files of the chat messages (pictures first of all). im.dialog.messages.get gives each
+# message ``params.FILE_ID`` and the whole answer ``files``; their urlShow/urlDownload open only with a session of the
+# portal, so Aftertime gives the file itself (GET /files/{id}: disk.file.get -> DOWNLOAD_URL of the webhook). The
+# DOWNLOAD_URL carries the secret of the webhook and never goes to the browser.
+FILE_MAX_BYTES = 20 * 1024 * 1024
+FILE_CACHE_BYTES = 64 * 1024 * 1024
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "application/pdf"}
+
+
+def message_files(message: dict[str, Any], files: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    raw = params.get("FILE_ID") or []
+    ids = [_int(value) for value in (raw if isinstance(raw, list) else [raw])]
+    found = []
+    for file_id in ids:
+        item = files.get(file_id)
+        if not file_id or not item:
+            continue
+        image = item.get("image") if isinstance(item.get("image"), dict) else {}
+        found.append({"id": file_id, "name": str(item.get("name") or f"файл {file_id}"), "type": str(item.get("type") or "file"),
+                      "size": _int(item.get("size")), "width": _int(image.get("width")), "height": _int(image.get("height"))})
+    return found
+
+
+def media_type(name: str) -> str:
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
 def task_comments(b24: B24Client, task_id: int, chat_id: int) -> tuple[list[dict[str, Any]], str, str]:
     """Comments of a task, oldest first: the messages of the task chat (tasks of the new kind) or, for the old kind,
     ``task.commentitem.getlist``. Returns (comments, source, problem) - a problem does not fail the whole card."""
@@ -228,10 +267,12 @@ def task_comments(b24: B24Client, task_id: int, chat_id: int) -> tuple[list[dict
             result = b24.call("im.dialog.messages.get", {"DIALOG_ID": f"chat{chat_id}", "LIMIT": 50}).get("result") or {}
             people = {_int(user.get("id")): str(user.get("name") or "") for user in result.get("users") or []}
             avatars = {_int(user.get("id")): str(user.get("avatar") or "") for user in result.get("users") or []}
+            files = {_int(item.get("id")): item for item in result.get("files") or [] if isinstance(item, dict)}
             rows = [{"id": _int(item.get("id")), "author_id": _int(item.get("author_id")),
                      "avatar": avatars.get(_int(item.get("author_id"))) or "",
                      "author": people.get(_int(item.get("author_id"))) or ("" if _int(item.get("author_id")) else "система"),
-                     "date": item.get("date"), "text": str(item.get("text") or ""), "system": not _int(item.get("author_id"))}
+                     "date": item.get("date"), "text": str(item.get("text") or ""), "system": not _int(item.get("author_id")),
+                     "files": message_files(item, files), **message_flags(item)}
                     for item in result.get("messages") or []]
             rows.sort(key=lambda row: row["id"])
             return rows, "chat", ""
@@ -245,6 +286,229 @@ def task_comments(b24: B24Client, task_id: int, chat_id: int) -> tuple[list[dict
              "date": item.get("POST_DATE"), "text": str(item.get("POST_MESSAGE") or ""), "system": False}
             for item in (result if isinstance(result, list) else [])[-COMMENT_LIMIT:]]
     return rows, "comments", problem
+
+
+# 0.10.0 (Aftertime 1.39.0, B24 26088): the attachments of a task (field UF_TASK_WEBDAV_FILES - ids of attached objects
+# of the disk). Each reading of the task card is a synchronization: disk.attachedObject.get gives the name, size and the
+# DOWNLOAD_URL of the webhook; a file not kept yet (or of another size) is downloaded into
+# <REPORTS_DIR>/devportal-task-files/<task>/ and the list goes to index.json there. The card opens the kept copy
+# (GET /tasks/{task}/attachments/{id}), the agent of the task gets the copies in its task folder (point agent_files).
+ATTACHMENTS_DIR = "devportal-task-files"
+AGENT_FILES_MAX_BYTES = 50 * 1024 * 1024
+
+
+def attachments_root() -> Path:
+    return reports_dir() / ATTACHMENTS_DIR
+
+
+def safe_name(name: str) -> str:
+    """A file name that is safe on Windows and Linux (the agent gets the file under it)."""
+    clean = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(name or "")).strip(" .")
+    return clean[:120] or "file"
+
+
+def file_kind(name: str) -> str:
+    return "image" if media_type(name).startswith("image/") else "file"
+
+
+def stored_attachments(task_id: int, root: Path | None = None) -> list[dict[str, Any]]:
+    """The attachments of the task as the last synchronization left them (empty - never synchronized)."""
+    index = (root or attachments_root()) / str(int(task_id)) / "index.json"
+    try:
+        data = json.loads(index.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
+
+
+def attachment_file(task_id: int, item: dict[str, Any], root: Path | None = None) -> Path:
+    return (root or attachments_root()) / str(int(task_id)) / f"{_int(item.get('id'))}-{safe_name(str(item.get('name') or ''))}"
+
+
+def sync_attachments(b24: B24Client, task_id: int, ids: Any, root: Path | None = None) -> list[dict[str, Any]]:
+    """Reads the attached objects of a task and keeps a copy of each file; returns the list for the card.
+    A file that failed has ``stored: False`` and ``error`` - the others are kept all the same."""
+    wanted = [_int(value) for value in (ids if isinstance(ids, list) else [ids] if ids else []) if _int(value)]
+    folder = (root or attachments_root()) / str(int(task_id))
+    if not wanted:
+        if (folder / "index.json").exists():
+            (folder / "index.json").write_text("[]", encoding="utf-8")
+        return []
+    answers = b24.batch({f"a{value}": f"disk.attachedObject.get?id={value}" for value in wanted})
+    folder.mkdir(parents=True, exist_ok=True)
+    items: list[dict[str, Any]] = []
+    for value in wanted:
+        info = answers.get(f"a{value}") if isinstance(answers.get(f"a{value}"), dict) else {}
+        name = str(info.get("NAME") or f"файл {value}")
+        item = {"id": value, "name": name, "type": file_kind(name), "size": _int(info.get("SIZE")),
+                "created": info.get("CREATE_TIME"), "stored": False, "error": ""}
+        target = attachment_file(task_id, item, root)
+        url = str(info.get("DOWNLOAD_URL") or "")
+        if not info:
+            item["error"] = "Bitrix24 не віддав вкладення (вебхуку потрібне право disk)"
+        elif item["size"] > FILE_MAX_BYTES:
+            item["error"] = f"файл більший за {FILE_MAX_BYTES // 1024 // 1024} МБ: відкрийте його в Bitrix24"
+        elif target.exists() and target.stat().st_size == item["size"]:
+            item["stored"] = True
+        elif not url:
+            item["error"] = "Bitrix24 не дав посилання на файл"
+        else:
+            try:
+                response = b24.http.get(url, follow_redirects=True)
+                if response.status_code != 200:
+                    item["error"] = f"файл не завантажено: HTTP {response.status_code}"
+                else:
+                    target.write_bytes(response.content)
+                    item["size"], item["stored"] = len(response.content), True
+            except httpx.HTTPError as error:
+                item["error"] = f"файл не завантажено: {type(error).__name__}"
+        items.append(item)
+    (folder / "index.json").write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    return items
+
+
+def file_response(name: str, content: bytes) -> Response:
+    kind = media_type(name)
+    # a picture or PDF opens in the browser; anything else (SVG and HTML too - they could run scripts) is downloaded
+    disposition = "inline" if kind in INLINE_TYPES else "attachment"
+    return Response(content, media_type=kind, headers={
+        "Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(name)}"})
+
+
+# 0.11.0 (Aftertime 1.42.0): reply, mention and edit, as in Bitrix24.
+# A reply is the quote Bitrix24 itself writes (reply / quote in the chat of this portal): a line of dashes, the author
+# with the date and the link #chat<chat>/<message>, the text quoted, a line of dashes, then the answer. Bitrix24 shows it
+# as a quote and any version of the portal takes it (no REPLY_ID). A mention is [USER=<id>]Name[/USER].
+QUOTE_LINE = "-" * 54
+QUOTE_BLOCK = re.compile(r"-{20,}\n[^\n]*\n[\s\S]*?\n-{20,}\n?")
+QUOTE_MAX = 1000
+KYIV = timedelta(hours=2)
+
+
+def message_flags(message: dict[str, Any]) -> dict[str, Any]:
+    params = message.get("params") if isinstance(message.get("params"), dict) else {}
+    return {"edited": params.get("IS_EDITED") == "Y", "deleted": params.get("IS_DELETED") == "Y"}
+
+
+def quote_moment(value: Any) -> str:
+    moment = _moment(value)
+    if moment is None:
+        return str(value or "")
+    return (moment.astimezone(UTC) + KYIV).strftime("%d.%m.%Y %H:%M")
+
+
+def quoted(text: str, reply: dict[str, Any], chat_id: int) -> str:
+    """The text of a reply: the quote of the message (without its own quotes, at most QUOTE_MAX characters) and the answer."""
+    body = QUOTE_BLOCK.sub("", str(reply.get("text") or "")).strip()
+    if len(body) > QUOTE_MAX:
+        body = body[:QUOTE_MAX].rstrip() + "…"
+    head = f"{str(reply.get('author') or '').strip() or 'Повідомлення'} [{quote_moment(reply.get('date'))}]"
+    message_id = _int(reply.get("id"))
+    if chat_id and message_id:
+        head += f" #chat{chat_id}/{message_id}"
+    return f"{QUOTE_LINE}\n{head}\n{body or '…'}\n{QUOTE_LINE}\n{text}"
+
+
+def person_hint(raw: dict[str, Any]) -> dict[str, Any]:
+    """A person found for a mention (im.search.user.list): enough for the list under the field."""
+    return {"id": _int(raw.get("id")), "name": str(raw.get("name") or ""), "position": str(raw.get("work_position") or ""),
+            "icon": str(raw.get("avatar") or ""), "active": raw.get("active", True) is not False}
+
+
+def edit_message(b24: B24Client, task_id: int, message_id: int, text: str, where: str) -> None:
+    """Changes a message of the owner of the webhook in Bitrix24: the chat of the task or a comment (old kind).
+    Bitrix24 itself lets change only one's own messages."""
+    if where == "comments":
+        result = b24.call("task.commentitem.update", {"TASKID": task_id, "ITEMID": message_id, "FIELDS": {"POST_MESSAGE": text}}).get("result")
+    else:
+        result = b24.call("im.message.update", {"MESSAGE_ID": message_id, "MESSAGE": text}).get("result")
+    if result is False:
+        raise B24Error("Bitrix24 не змінив повідомлення (змінювати можна лише свої повідомлення)")
+
+
+def delete_message(b24: B24Client, task_id: int, message_id: int, where: str) -> None:
+    """0.12.0: deletes a message of the owner of the webhook in Bitrix24 (it cannot be brought back). Bitrix24 itself
+    lets delete only one's own messages; in the chat it stays as «Це повідомлення було видалено.»."""
+    if where == "comments":
+        result = b24.call("task.commentitem.delete", {"TASKID": task_id, "ITEMID": message_id}).get("result")
+    else:
+        result = b24.call("im.message.delete", {"MESSAGE_ID": message_id}).get("result")
+    if result is False:
+        raise B24Error("Bitrix24 не видалив повідомлення (видаляти можна лише свої повідомлення)")
+
+
+# 0.7.0 (Aftertime 1.32.0): the outbox. A message written in Aftertime is kept here first and is sent to Bitrix24 until
+# it gets there: at once, then again after 30 s, 1 min and every 5 min while Bitrix24 does not take it. The card shows
+# a tick by it: pale blue - not yet in Bitrix24, green - in Bitrix24.
+OUTBOX = "outbox"
+RETRY_SECONDS = [30, 60, 300]
+OUTBOX_TICK_SECONDS = 15
+SAME_MESSAGE_WINDOW = timedelta(minutes=10)
+
+
+def outbox_item(task_id: int, text: str, now: datetime) -> dict[str, Any]:
+    return {"task_id": task_id, "text": text, "status": "pending", "attempts": 0, "error": "", "b24_id": 0, "where": "",
+            "created_at": now.isoformat(), "next_at": now.isoformat(), "last_try_at": None, "synced_at": None}
+
+
+def _text_key(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def _moment(value: Any) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else None
+
+
+def find_sent(b24: B24Client, task_id: int, chat_id: int, text: str, owner_id: int, since: datetime) -> tuple[int, str] | None:
+    """A message an earlier attempt may have left in Bitrix24 although its answer did not come back (a timeout):
+    the same text by the owner of the webhook, written not earlier than the message was made in Aftertime."""
+    rows, source, _ = task_comments(b24, task_id, chat_id)
+    key = _text_key(text)
+    for row in reversed(rows):
+        moment = _moment(row.get("date"))
+        if (not row["system"] and _text_key(row["text"]) == key and (not owner_id or row["author_id"] == owner_id)
+                and moment is not None and moment >= since - SAME_MESSAGE_WINDOW):
+            return row["id"], source
+    return None
+
+
+def deliver(b24: B24Client, item: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """One attempt to put a message of the outbox into Bitrix24; returns the item with its new status."""
+    item = {**item, "attempts": int(item.get("attempts") or 0) + 1, "last_try_at": now.isoformat()}
+    task_id = _int(item.get("task_id"))
+    try:
+        task = (b24.call("tasks.task.get", {"taskId": task_id, "select": ["ID", "CHAT_ID"]}).get("result") or {}).get("task") or {}
+        if not task:
+            raise B24Error(f"Задачу {task_id} не знайдено в Bitrix24")
+        chat = _int(task.get("chatId"))
+        found = None
+        if item["attempts"] > 1:  # an earlier attempt may have reached Bitrix24 without an answer: not twice
+            owner = _int((b24.call("profile").get("result") or {}).get("ID"))
+            found = find_sent(b24, task_id, chat, item["text"], owner, _moment(item.get("created_at")) or now)
+        if found:
+            message_id, where = found
+        elif chat:
+            message_id, where = _int(b24.call("im.message.add", {"DIALOG_ID": f"chat{chat}", "MESSAGE": item["text"]}).get("result")), "chat"
+        else:
+            message_id, where = _int(b24.call("task.commentitem.add", {"TASKID": task_id, "FIELDS": {"POST_MESSAGE": item["text"]}})
+                                     .get("result")), "comments"
+        if not message_id:
+            raise B24Error("Bitrix24 не повернув номер повідомлення")
+        return {**item, "status": "synced", "b24_id": message_id, "where": where, "error": "", "synced_at": now.isoformat(),
+                "next_at": None}
+    except B24Error as error:
+        wait = RETRY_SECONDS[min(item["attempts"], len(RETRY_SECONDS)) - 1]
+        return {**item, "status": "pending", "error": str(error)[:500], "next_at": (now + timedelta(seconds=wait)).isoformat()}
+
+
+def outbox_view(key: str, data: dict[str, Any]) -> dict[str, Any]:
+    return {"key": key, **{name: data.get(name) for name in ("task_id", "text", "status", "attempts", "error", "b24_id", "where",
+                                                              "created_at", "next_at", "last_try_at", "synced_at")}}
 
 
 PERSON_FIELDS = ("id", "name", "first_name", "last_name", "work_position", "color", "avatar", "gender", "birthday", "status",
@@ -277,6 +541,82 @@ def person_view(raw: dict[str, Any], b24: "B24Client") -> dict[str, Any]:
     return view
 
 
+# 0.15.0 (Aftertime 1.52.0): the rating by managers. The structure of the company comes from im.department.get (the
+# rights «im» are enough; department.get would need «department»): a department has its manager and its full name
+# «Відділ 1С / Департамент ІТ-технологій» - the parent is the department whose full name is the rest of it. The people
+# of a manager are the employees (im.department.employees.get) of every department he heads and of all below them.
+DEPARTMENT_CHUNK = 300      # ids asked in one call of im.department.get
+DEPARTMENT_GAP = 600        # the scan stops this many ids past the last department found
+DEPARTMENT_MAX_ID = 20000
+MANAGERS_MAX_PEOPLE = 150   # more people - too many calls to Bitrix24 for one statistic
+
+
+def department_tree(rows: list[dict[str, Any]], employees: dict[str, Any] | None = None) -> dict[int, dict[str, Any]]:
+    """Departments by id with ``parent_id`` (0 - top or not found) and ``employees`` (ids of people)."""
+    found: dict[int, dict[str, Any]] = {}
+    for raw in rows:
+        dep_id = _int(raw.get("id")) if isinstance(raw, dict) else 0
+        if dep_id:
+            found[dep_id] = {"id": dep_id, "name": str(raw.get("name") or ""),
+                             "full_name": str(raw.get("full_name") or raw.get("name") or ""),
+                             "manager_id": _int(raw.get("manager_user_id")), "parent_id": 0, "employees": []}
+    by_full: dict[str, list[int]] = {}
+    for item in found.values():
+        by_full.setdefault(item["full_name"], []).append(item["id"])
+    for item in found.values():
+        parts = item["full_name"].split(" / ")
+        if len(parts) > 1:
+            parents = by_full.get(" / ".join(parts[1:])) or []
+            if len(parents) == 1 and parents[0] != item["id"]:
+                item["parent_id"] = parents[0]
+    for key, people in (employees or {}).items():
+        if _int(key) in found and isinstance(people, list):
+            found[_int(key)]["employees"] = [_int(person) for person in people if _int(person)]
+    return found
+
+
+def manager_head(departments: dict[int, dict[str, Any]], dep_id: int, user: int) -> int:
+    """The immediate manager of a person of a department: its head, or (for the head himself, or a department with
+    no head) the first head above."""
+    cursor, steps = dep_id, 0
+    while cursor in departments and steps < 50:
+        head = departments[cursor]["manager_id"]
+        if head and head != user:
+            return head
+        cursor, steps = departments[cursor]["parent_id"], steps + 1
+    return 0
+
+
+def team_of_managers(departments: dict[int, dict[str, Any]], managers: list[int]) -> dict[int, dict[str, Any]]:
+    """The people under the managers (them too): ``{user: {manager_id, group_id, department_id}}``. ``group_id`` - whom
+    the person is shown under: the immediate manager, or the person himself when he is one of the managers chosen or
+    his head is outside the people counted."""
+    chosen = set(managers)
+    children: dict[int, list[int]] = {}
+    for item in departments.values():
+        if item["parent_id"]:
+            children.setdefault(item["parent_id"], []).append(item["id"])
+    queue = sorted(item["id"] for item in departments.values() if item["manager_id"] in chosen)
+    order: list[int] = []
+    while queue:
+        dep_id = queue.pop(0)
+        if dep_id in order:
+            continue
+        order.append(dep_id)
+        queue.extend(sorted(children.get(dep_id, [])))
+    team: dict[int, dict[str, Any]] = {}
+    for dep_id in order:
+        item = departments[dep_id]
+        for user in ([item["manager_id"]] if item["manager_id"] in chosen else []) + item["employees"]:
+            if user and user not in team:
+                team[user] = {"manager_id": manager_head(departments, dep_id, user), "department_id": dep_id}
+    for user in managers:  # a manager chosen who heads no department is counted alone
+        team.setdefault(user, {"manager_id": 0, "department_id": 0})
+    for user, row in team.items():
+        row["group_id"] = user if user in chosen or row["manager_id"] not in team else row["manager_id"]
+    return team
+
+
 class Cache:
     def __init__(self) -> None:
         self.items: dict[str, tuple[float, Any]] = {}
@@ -293,6 +633,10 @@ class Cache:
 def router(ctx: Any) -> APIRouter:
     api = APIRouter()
     cache = Cache()
+    sending = threading.Lock()
+    shown_files: set[int] = set()                     # 0.9.0: only files of the chats read here are given out
+    file_cache: dict[int, tuple[str, bytes]] = {}     # the last files given, at most FILE_CACHE_BYTES
+    file_lock = threading.Lock()
 
     def client(db: Session) -> B24Client:
         webhook = ctx.secret(db, "webhook")
@@ -310,6 +654,62 @@ def router(ctx: Any) -> APIRouter:
             return ids
         return [_int((b24.call("profile").get("result") or {}).get("ID"))]
 
+    def owner_of(b24: B24Client) -> int:
+        """0.11.0: the owner of the webhook - whose messages the card lets change (cached for an hour)."""
+        if (hit := cache.get("owner", 3600)) is not None:
+            return hit
+        try:
+            return cache.put("owner", _int((b24.call("profile").get("result") or {}).get("ID")))
+        except B24Error:
+            return 0
+
+    def names_of(b24: B24Client, ids: list[int]) -> dict[str, str]:
+        """0.13.0: names of the people counted (the choice of a person in «Статистика»), by im.user.get - the rights
+        «im» of the webhook are enough. Cached for an hour; a name that is not found stays empty."""
+        key = "names:" + ",".join(str(item) for item in sorted(ids))
+        if (hit := cache.get(key, 3600)) is not None:
+            return hit
+        try:
+            found = b24.batch({f"u{item}": f"im.user.get?ID={item}" for item in ids})
+        except B24Error:
+            return {str(item): "" for item in ids}
+        return cache.put(key, {str(item): str((found.get(f"u{item}") if isinstance(found.get(f"u{item}"), dict) else {}).get("name") or "")
+                               for item in ids})
+
+    def structure_of(b24: B24Client, refresh: bool = False) -> dict[int, dict[str, Any]]:
+        """0.15.0: the departments of the portal with their heads and employees (cached for an hour)."""
+        if not refresh and (hit := cache.get("structure", 3600)) is not None:
+            return hit
+        rows: list[dict[str, Any]] = []
+        start, last = 1, 0
+        while start <= min(last + DEPARTMENT_GAP, DEPARTMENT_MAX_ID):
+            ids = list(range(start, start + DEPARTMENT_CHUNK))
+            found = b24.call("im.department.get", {"ID": ids}).get("result") or []
+            for raw in found if isinstance(found, list) else []:
+                if isinstance(raw, dict) and _int(raw.get("id")):
+                    rows.append(raw)
+                    last = max(last, _int(raw.get("id")))
+            start += DEPARTMENT_CHUNK
+        ids = [_int(raw.get("id")) for raw in rows]
+        employees: dict[str, Any] = {}
+        for index in range(0, len(ids), 50):
+            part = b24.call("im.department.employees.get", {"ID": ids[index:index + 50], "USER_DATA": "N"}).get("result") or {}
+            employees.update(part if isinstance(part, dict) else {})
+        return cache.put("structure", department_tree(rows, employees))
+
+    def chosen_managers(raw: str | None) -> list[int]:
+        return sorted({int(part) for part in re.split(r"[\s,;]+", raw or "") if part.isdigit()})
+
+    def managers_team(b24: B24Client, managers: list[int]) -> dict[int, dict[str, Any]]:
+        team = team_of_managers(structure_of(b24), managers)
+        if len(team) > MANAGERS_MAX_PEOPLE:
+            raise HTTPException(422, f"У вибраних керівників {len(team)} осіб: рейтинг рахується щонайбільше для "
+                                     f"{MANAGERS_MAX_PEOPLE} (виберіть керівників нижчого рівня)")
+        return team
+
+    def team_view(team: dict[int, dict[str, Any]]) -> dict[str, Any]:
+        return {str(user): row for user, row in team.items()}
+
     def stages(b24: B24Client, group_ids: set[int]) -> dict[int, str]:
         found: dict[int, str] = {}
         for group in sorted(group_ids):
@@ -320,6 +720,47 @@ def router(ctx: Any) -> APIRouter:
             for stage in (result.values() if isinstance(result, dict) else result):
                 found[_int(stage.get("ID"))] = str(stage.get("TITLE") or "")
         return found
+
+    attach_lock = threading.Lock()
+
+    def attachments_of(b24: B24Client, task_id: int, ids: Any) -> tuple[list[dict[str, Any]], str]:
+        """0.10.0: synchronizes the attachments of a task; if Bitrix24 fails, the copies of the last synchronization."""
+        try:
+            with attach_lock:
+                return sync_attachments(b24, task_id, ids), ""
+        except (B24Error, OSError) as error:
+            return stored_attachments(task_id), f"Вкладення не синхронізовано ({error}); показано збережені раніше"
+
+    def agent_files(db: Session, session: dict[str, Any]) -> list[dict[str, Any]]:
+        """0.10.0, point agent_files: copies of the attachments of the task for the agent (base64), synchronized first."""
+        task_id = _int(session.get("task_id"))
+        if not task_id:
+            return []
+        key = f"attach:{task_id}"
+        if cache.get(key, float(ctx.settings(db).get("cache_seconds") or 60)) is None and ctx.secret(db, "webhook"):
+            try:
+                b24 = client(db)
+                task = (b24.call("tasks.task.get", {"taskId": task_id, "select": ["ID", "UF_TASK_WEBDAV_FILES"]})
+                        .get("result") or {}).get("task") or {}
+                if task:
+                    attachments_of(b24, task_id, task.get("ufTaskWebdavFiles"))
+                    cache.put(key, True)
+            except (B24Error, HTTPException):
+                pass  # the copies of the last synchronization go to the agent
+        files, total = [], 0
+        for item in stored_attachments(task_id):
+            path = attachment_file(task_id, item)
+            if not item.get("stored") or not path.is_file():
+                continue
+            content = path.read_bytes()
+            total += len(content)
+            if total > AGENT_FILES_MAX_BYTES:
+                break
+            files.append({"id": _int(item.get("id")), "name": safe_name(str(item.get("name") or "")), "size": len(content),
+                          "data": base64.b64encode(content).decode("ascii"), "source": "Bitrix24"})
+        return files
+
+    points.register(ctx.id, "agent_files", agent_files)
 
     def guarded(task: Any) -> Any:
         try:
@@ -372,7 +813,7 @@ def router(ctx: Any) -> APIRouter:
         settings = ctx.settings(db)
         key = f"task:{task_id}"
         if not refresh and (hit := cache.get(key, float(settings.get("cache_seconds") or 60))) is not None:
-            return hit
+            return {**hit, "outbox": task_outbox(db, task_id)}
         b24 = client(db)
 
         def run() -> dict[str, Any]:
@@ -384,13 +825,17 @@ def router(ctx: Any) -> APIRouter:
             view = task_view(task, names, b24.portal, datetime.now(UTC))
             creator = task.get("creator") if isinstance(task.get("creator"), dict) else {}
             comments, source, problem = task_comments(b24, task_id, _int(task.get("chatId")))
-            return {**view, "description": str(task.get("description") or ""), "created": task.get("createdDate"),
+            shown_files.update(item["id"] for comment in comments for item in comment.get("files") or [])
+            # 0.10.0: the attachments of the task - reading the card synchronizes them (copies kept in Aftertime)
+            attachments, attachments_problem = attachments_of(b24, task_id, task.get("ufTaskWebdavFiles"))
+            return {**view, "attachments": attachments, "attachments_problem": attachments_problem, "description": str(task.get("description") or ""), "created": task.get("createdDate"),
                     "closed": task.get("closedDate"), "creator": creator.get("name") or "",
                     "comments": comments, "comments_source": source, "comments_problem": problem,
                     "participants": participants(task, b24.portal), "params": parameters(task), "chat_id": _int(task.get("chatId")),
+                    "owner_id": owner_of(b24),
                     "fetched_at": datetime.now(UTC).isoformat()}
 
-        return cache.put(key, guarded(run))
+        return {**cache.put(key, guarded(run)), "outbox": task_outbox(db, task_id)}
 
     @api.get("/people/{user_id}")
     def person_card(user_id: int, refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -409,35 +854,250 @@ def router(ctx: Any) -> APIRouter:
 
         return cache.put(key, guarded(run))
 
+    @api.get("/files/{file_id}")
+    def chat_file(file_id: int, db: Session = Depends(get_db)) -> Response:
+        """0.9.0: a file of a message of the task chat (a picture is shown in the card, another file is downloaded).
+        Only a file of a chat read through this plugin; Bitrix24 gives it by disk.file.get (right «disk» of the webhook)."""
+        if file_id not in shown_files:
+            raise HTTPException(404, "Файл не з чату задачі, відкритої в Aftertime: перечитайте картку задачі")
+        with file_lock:
+            hit = file_cache.get(file_id)
+        if hit is None:
+            b24 = client(db)
+
+            def run() -> tuple[str, bytes]:
+                info = b24.call("disk.file.get", {"id": file_id}).get("result") or {}
+                url = str(info.get("DOWNLOAD_URL") or "")
+                if not url:
+                    raise B24Error("Bitrix24 не дав посилання на файл (вебхуку потрібне право disk)")
+                if _int(info.get("SIZE")) > FILE_MAX_BYTES:
+                    raise HTTPException(413, f"Файл більший за {FILE_MAX_BYTES // 1024 // 1024} МБ: відкрийте його в Bitrix24")
+                try:
+                    response = b24.http.get(url, follow_redirects=True)
+                except httpx.HTTPError as error:
+                    raise B24Error(f"Файл не завантажено: {type(error).__name__}") from None
+                if response.status_code != 200:
+                    raise B24Error(f"Файл не завантажено: HTTP {response.status_code}")
+                return str(info.get("NAME") or f"file-{file_id}"), response.content
+
+            hit = guarded(run)
+            with file_lock:
+                file_cache[file_id] = hit
+                while sum(len(content) for _, content in file_cache.values()) > FILE_CACHE_BYTES and len(file_cache) > 1:
+                    file_cache.pop(next(iter(file_cache)))
+        name, content = hit
+        return file_response(name, content)
+
+    @api.get("/tasks/{task_id}/attachments/{attached_id}")
+    def task_attachment(task_id: int, attached_id: int) -> Response:
+        """0.10.0: the copy of an attachment of the task kept by the last synchronization (reading the card)."""
+        item = next((one for one in stored_attachments(task_id) if _int(one.get("id")) == attached_id), None)
+        if item is None:
+            raise HTTPException(404, "Вкладення немає серед синхронізованих: перечитайте картку задачі")
+        path = attachment_file(task_id, item)
+        if not item.get("stored") or not path.is_file():
+            raise HTTPException(404, item.get("error") or "Копію вкладення не збережено: перечитайте картку задачі")
+        return file_response(str(item.get("name") or path.name), path.read_bytes())
+
+    def outbox(db: Session) -> RecordStore:
+        return RecordStore(db, ctx.id, OUTBOX)
+
+    def task_outbox(db: Session, task_id: int) -> list[dict[str, Any]]:
+        rows = [outbox_view(row.key, row.data or {}) for row in outbox(db).list() if _int((row.data or {}).get("task_id")) == task_id]
+        return sorted(rows, key=lambda row: str(row["created_at"] or ""))
+
+    def attempt(db: Session, b24: B24Client, key: str) -> dict[str, Any] | None:
+        """One attempt for one message; the lock keeps the request and the background thread from sending it twice."""
+        with sending:
+            db.expire_all()
+            row = outbox(db).get(key)
+            if row is None or (row.data or {}).get("status") != "pending":
+                return outbox_view(key, row.data or {}) if row else None
+            data = deliver(b24, row.data or {}, datetime.now(UTC))
+            row = outbox(db).put(key, data, author="devportal",
+                                 note="у Bitrix24" if data["status"] == "synced" else f"спроба {data['attempts']}: {data['error']}")
+            if data["status"] == "synced":
+                cache.items.pop(f"task:{_int(data.get('task_id'))}", None)
+            return outbox_view(key, row.data or {})
+
+    def flush(db: Session) -> int:
+        """Sends every message whose next attempt is due; returns how many got to Bitrix24."""
+        webhook = ctx.secret(db, "webhook")
+        if not webhook or not ctx.state(db).get("enabled"):
+            return 0
+        now = datetime.now(UTC)
+        due = [row.key for row in outbox(db).list() if (row.data or {}).get("status") == "pending"
+               and (_moment((row.data or {}).get("next_at")) or now) <= now]
+        if not due:
+            return 0
+        try:
+            b24 = B24Client(webhook)
+        except B24Error:
+            return 0
+        return sum(1 for key in due if (attempt(db, b24, key) or {}).get("status") == "synced")
+
+    def background() -> None:
+        while True:
+            time.sleep(OUTBOX_TICK_SECONDS)
+            try:
+                with SessionLocal() as db:
+                    flush(db)
+            except Exception:  # Bitrix24 or the database is down: the next tick tries again
+                pass
+
+    def start_background() -> None:
+        threading.Thread(target=background, daemon=True, name="devportal-outbox").start()
+
+    api.add_event_handler("startup", start_background)
+
     @api.post("/tasks/{task_id}/comments")
     def add_comment(task_id: int, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
         """0.4.0: a message a person writes in the task card - into the chat of the task (new kind) or as a comment
-        (old kind), on behalf of the owner of the webhook."""
+        (old kind), on behalf of the owner of the webhook. 0.7.0: kept in the outbox first and sent until it gets to
+        Bitrix24; an answer with ``status: pending`` is not an error - the message is kept and will be sent again."""
+        text = str(body.get("text") or "").strip()
+        if not text:
+            raise HTTPException(422, "Порожнє повідомлення")
+        # 0.11.0: a reply - the quote of the message as Bitrix24 writes it, then the answer
+        reply = body.get("reply") if isinstance(body.get("reply"), dict) else None
+        if reply:
+            text = quoted(text, reply, _int(body.get("chat_id")))
+        if len(text) > 10000:
+            raise HTTPException(422, "Повідомлення довше за 10000 символів")
+        b24 = client(db)
+        key = f"{task_id}-{uuid.uuid4().hex}"
+        outbox(db).put(key, outbox_item(task_id, text, datetime.now(UTC)), author="person", note="написано в Aftertime")
+        item = attempt(db, b24, key) or {}
+        cache.items.pop(f"task:{task_id}", None)
+        return {"ok": True, "key": key, "status": item.get("status"), "id": item.get("b24_id") or 0, "where": item.get("where") or "",
+                "error": item.get("error") or "", "next_at": item.get("next_at"), "outbox": item}
+
+    @api.get("/tasks/{task_id}/outbox")
+    def task_outbox_list(task_id: int, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        """0.7.0: the messages of a task written in Aftertime with their status (pending / synced)."""
+        return task_outbox(db, task_id)
+
+    @api.post("/outbox/{key}/retry")
+    def retry_now(key: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.7.0: try a pending message now instead of waiting for its turn."""
+        item = attempt(db, client(db), key)
+        if item is None:
+            raise HTTPException(404, "Повідомлення не знайдено")
+        return item
+
+    @api.patch("/tasks/{task_id}/comments/{message_id}")
+    def change_comment(task_id: int, message_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.11.0: changes one's own message, as in Bitrix24. ``message_id`` is the id of Bitrix24 or ``outbox-<key>``:
+        a message not yet in Bitrix24 is changed in the outbox and goes with the new text."""
         text = str(body.get("text") or "").strip()
         if not text:
             raise HTTPException(422, "Порожнє повідомлення")
         if len(text) > 10000:
             raise HTTPException(422, "Повідомлення довше за 10000 символів")
+        with sending:
+            db.expire_all()
+            if message_id.startswith("outbox-"):
+                row = outbox(db).get(message_id[len("outbox-"):])
+                if row is None or _int((row.data or {}).get("task_id")) != task_id:
+                    raise HTTPException(404, "Повідомлення не знайдено")
+            else:
+                found = [item for item in outbox(db).list() if _int((item.data or {}).get("task_id")) == task_id
+                         and _int((item.data or {}).get("b24_id")) == _int(message_id)]
+                row = found[0] if found else None
+            data = dict(row.data or {}) if row is not None else {}
+            if row is not None and data.get("status") == "pending":
+                row = outbox(db).put(row.key, {**data, "text": text}, author="person", note="змінено в Aftertime до надсилання")
+                return {"ok": True, "status": "pending", "outbox": outbox_view(row.key, row.data or {})}
+        b24_id = _int(data.get("b24_id")) if row is not None else _int(message_id)
+        if not b24_id:
+            raise HTTPException(404, "Повідомлення не знайдено")
+        b24 = client(db)
+        guarded(lambda: edit_message(b24, task_id, b24_id, text, str(body.get("where") or data.get("where") or "chat")))
+        if row is not None:
+            row = outbox(db).put(row.key, {**data, "text": text, "edited_at": datetime.now(UTC).isoformat()}, author="person",
+                                 note="змінено в Aftertime")
+        cache.items.pop(f"task:{task_id}", None)
+        return {"ok": True, "status": "synced", "id": b24_id, "outbox": outbox_view(row.key, row.data or {}) if row is not None else None}
+
+    @api.delete("/tasks/{task_id}/comments/{message_id}")
+    def remove_comment(task_id: int, message_id: str, where: str = "chat", db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.12.0: deletes one's own message, as in Bitrix24. A message not yet in Bitrix24 (``outbox-<key>``) is only
+        taken out of the outbox - it is not sent; the record stays in the archive of the plugin."""
+        with sending:
+            db.expire_all()
+            if message_id.startswith("outbox-"):
+                row = outbox(db).get(message_id[len("outbox-"):])
+                if row is None or _int((row.data or {}).get("task_id")) != task_id:
+                    raise HTTPException(404, "Повідомлення не знайдено")
+            else:
+                found = [item for item in outbox(db).list() if _int((item.data or {}).get("task_id")) == task_id
+                         and _int((item.data or {}).get("b24_id")) == _int(message_id)]
+                row = found[0] if found else None
+            data = dict(row.data or {}) if row is not None else {}
+            if row is not None and data.get("status") == "pending":
+                outbox(db).put(row.key, {**data, "status": "deleted", "next_at": None}, author="person", note="видалено в Aftertime до надсилання")
+                outbox(db).archive(row.key, author="person")
+                return {"ok": True, "status": "deleted", "where": ""}
+        b24_id = _int(data.get("b24_id")) if row is not None else _int(message_id)
+        if not b24_id:
+            raise HTTPException(404, "Повідомлення не знайдено")
+        b24 = client(db)
+        place = str(data.get("where") or where or "chat")
+        guarded(lambda: delete_message(b24, task_id, b24_id, place))
+        if row is not None:
+            outbox(db).put(row.key, {**data, "status": "deleted", "deleted_at": datetime.now(UTC).isoformat()}, author="person",
+                           note="видалено в Bitrix24 з Aftertime")
+            outbox(db).archive(row.key, author="person")
+        cache.items.pop(f"task:{task_id}", None)
+        return {"ok": True, "status": "deleted", "id": b24_id, "where": place}
+
+    @api.get("/people")
+    def find_people(q: str = "", db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+        """0.11.0: people for a mention (@ in the field of the chat): im.search.user.list - the rights «im» are enough."""
+        query = q.strip()
+        if len(query) < 2:
+            return []
+        key = f"people:{query.lower()}"
+        if (hit := cache.get(key, 300)) is not None:
+            return hit
+        b24 = client(db)
+
+        def run() -> list[dict[str, Any]]:
+            found = b24.call("im.search.user.list", {"FIND": query}).get("result") or {}
+            items = found.values() if isinstance(found, dict) else found if isinstance(found, list) else []
+            people = [person_hint(item) for item in items if isinstance(item, dict) and not item.get("bot") and not item.get("connector")]
+            return [person for person in people if person["id"] and person["active"]][:20]
+
+        return cache.put(key, guarded(run))
+
+    @api.get("/structure")
+    def structure(refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.15.0: the heads of the departments for the choice of managers: who, which departments, how many people
+        under them (all the departments below counted)."""
         b24 = client(db)
 
         def run() -> dict[str, Any]:
-            task = (b24.call("tasks.task.get", {"taskId": task_id, "select": ["ID", "CHAT_ID"]}).get("result") or {}).get("task") or {}
-            if not task:
-                raise HTTPException(404, f"Задачу {task_id} не знайдено")
-            chat = _int(task.get("chatId"))
-            if chat:
-                message_id = _int(b24.call("im.message.add", {"DIALOG_ID": f"chat{chat}", "MESSAGE": text}).get("result"))
-                return {"ok": True, "id": message_id, "where": "chat"}
-            comment_id = _int(b24.call("task.commentitem.add", {"TASKID": task_id, "FIELDS": {"POST_MESSAGE": text}}).get("result"))
-            return {"ok": True, "id": comment_id, "where": "comments"}
+            departments = structure_of(b24, refresh)
+            heads = sorted({item["manager_id"] for item in departments.values() if item["manager_id"]})
+            names = names_of(b24, heads) if heads else {}
+            managers = []
+            for head in heads:
+                own = [item for item in departments.values() if item["manager_id"] == head]
+                managers.append({"id": head, "name": names.get(str(head)) or "",
+                                 "departments": [{"id": item["id"], "name": item["name"], "full_name": item["full_name"]} for item in own],
+                                 "people": len(team_of_managers(departments, [head]))})
+            managers.sort(key=lambda row: (-row["people"], row["name"]))
+            return {"fetched_at": datetime.now(UTC).isoformat(), "managers": managers,
+                    "departments": [{key: item[key] for key in ("id", "name", "full_name", "manager_id", "parent_id")}
+                                    | {"people": len(item["employees"])} for item in departments.values()]}
 
-        result = guarded(run)
-        cache.items.pop(f"task:{task_id}", None)
-        return result
+        return guarded(run)
 
     @api.get("/time")
-    def time_by_day(days: int | None = None, until: str | None = None, refresh: bool = False,
-                    db: Session = Depends(get_db)) -> dict[str, Any]:
+    def time_by_day(days: int | None = None, until: str | None = None, refresh: bool = False, user: int | None = None,
+                    managers: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """``user`` (0.14.0): any employee of the portal found in the choice of a person, instead of «ID виконавців».
+        ``managers`` (0.15.0): ids of managers - all the people under them are counted (``user`` goes first)."""
         settings = ctx.settings(db)
         period = max(1, min(int(days or settings.get("days") or 14), 92))
         try:
@@ -445,13 +1105,16 @@ def router(ctx: Any) -> APIRouter:
         except ValueError:
             raise HTTPException(422, "until: дата РРРР-ММ-ДД") from None
         first = last - timedelta(days=period - 1)
-        key = f"time:{first}:{last}:{settings.get('user_ids')}"
+        heads = [] if user else chosen_managers(managers)
+        who = f"user:{user}" if user else f"managers:{','.join(map(str, heads))}" if heads else settings.get("user_ids")
+        key = f"time:{first}:{last}:{who}"
         if not refresh and (hit := cache.get(key, float(settings.get("cache_seconds") or 60))) is not None:
             return hit
         b24 = client(db)
 
         def run() -> dict[str, Any]:
-            people = users(db, b24)
+            team = managers_team(b24, heads) if heads else None
+            people = [user] if user else sorted(team) if team is not None else users(db, b24)
             # time entries change the task, so the tasks with entries in the period were changed in it or later
             found: dict[int, dict[str, Any]] = {}
             for person in people:
@@ -463,27 +1126,38 @@ def router(ctx: Any) -> APIRouter:
             now = datetime.now(UTC)
             views = {task_id: task_view(task, {}, b24.portal, now) for task_id, task in found.items()}
             summary = summarize_time(entries, views, set(people), first, last)
-            return {"fetched_at": now.isoformat(), "users": people, "tasks_checked": len(with_time), **summary}
+            extra = {"managers": heads, "team_of": team_view(team)} if team is not None else {}
+            return {"fetched_at": now.isoformat(), "users": people, "names": names_of(b24, people),
+                    "tasks_checked": len(with_time), **extra, **summary}
 
         return cache.put(key, guarded(run))
 
     @api.get("/stats")
-    def statistics(days: int = 30, refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def statistics(days: int = 30, refresh: bool = False, user: int | None = None, managers: str | None = None,
+                   db: Session = Depends(get_db)) -> dict[str, Any]:
         """Statistics of the period (1.10.0). Building it takes a while (many Bitrix24 calls), so the last one is kept
-        in ``center_snapshots`` (``devportal-stats-<days>``) and given back until ``refresh=true``."""
+        in ``center_snapshots`` (``devportal-stats-<days>``) and given back until ``refresh=true``.
+        ``user`` (0.14.0): one employee of the portal outside «ID виконавців» - own snapshot ``…-u<id>``."""
         from app.models import CenterSnapshot, LabE2eRun
         from app.plugins.builtin.devportal.stats import compute
 
         period = max(7, min(int(days), 180))
-        snapshot_id = f"devportal-stats-{period}"
+        heads = [] if user else chosen_managers(managers)
+        # 0.15.0: the statistics of managers' people - own snapshot ``…-m<id>_<id>``
+        snapshot_id = f"devportal-stats-{period}" + (f"-u{user}" if user else f"-m{'_'.join(map(str, heads))}" if heads else "")
+        if len(snapshot_id) > 40:  # the id of a snapshot is at most 40 characters
+            snapshot_id = f"devportal-stats-{period}-m" + hashlib.sha1(",".join(map(str, heads)).encode()).hexdigest()[:12]
         settings = ctx.settings(db)
+        users_setting = (f"user:{user}" if user else f"managers:{','.join(map(str, heads))}" if heads
+                         else str(settings.get("user_ids") or ""))
         stored = db.get(CenterSnapshot, snapshot_id)
-        if stored and not refresh and (stored.data or {}).get("users_setting") == str(settings.get("user_ids") or ""):
+        if stored and not refresh and (stored.data or {}).get("users_setting") == users_setting:
             return stored.data
         b24 = client(db)
 
         def run() -> dict[str, Any]:
-            people = users(db, b24)
+            team = managers_team(b24, heads) if heads else None
+            people = [user] if user else sorted(team) if team is not None else users(db, b24)
             last = datetime.now(UTC).date()
             first = last - timedelta(days=period - 1)
             found: dict[int, dict[str, Any]] = {}
@@ -509,8 +1183,13 @@ def router(ctx: Any) -> APIRouter:
                      "version": ((row.stand or {}).get("version") or "")}
                     for row in db.query(LabE2eRun).filter(LabE2eRun.parent_id.is_(None), LabE2eRun.created_at >= since_moment)]
             result = compute(list(found.values()), histories, entries, runs, set(people), first, last)
-            return {"computed_at": now.isoformat(), "days": period, "users": people,
-                    "users_setting": str(settings.get("user_ids") or ""), "tasks_checked": len(found), **result}
+            groups = sorted({row["group_id"] for row in team.values()}) if team is not None else []
+            names = names_of(b24, sorted(set(people) | set(groups)))
+            for row in result["people"]:  # 0.13.0: a person with no own task in the period had no name
+                row["name"] = row["name"] or names.get(str(row["user_id"]), "")
+            extra = {"managers": heads, "team_of": team_view(team)} if team is not None else {}
+            return {"computed_at": now.isoformat(), "days": period, "users": people, "names": names,
+                    "users_setting": users_setting, "tasks_checked": len(found), **extra, **result}
 
         data = guarded(run)
         if stored:

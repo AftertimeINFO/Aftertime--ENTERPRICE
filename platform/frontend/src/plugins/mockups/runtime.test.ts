@@ -71,3 +71,51 @@ describe("mockups runtime: task #26089 (real РМОП + new window «Склад�
     expect(session.log).toContain("Натиснуто «Склад»");
   });
 });
+
+describe("mockups runtime 0.5.0: number input and colored tabs (B24 #26089)", () => {
+  const small: Compiled = {
+    problems: [],
+    forms: [{ id: "f", title: "Склад", children: [
+      { name: "КнопкаРост", kind: "button", value: "= 'Зріст: ' + state.h",
+        on: { click: [{ inputNumber: { set: "h", title: "Зріст, см", then: [{ message: "= 'Зріст ' + value" }] } }] } },
+      { name: "Страницы", kind: "pages", children: [
+        { name: "СтраницаЛыжи", kind: "page", title: "Лижі", appearance: [
+          { when: "data.free[state.h] > 0", style: "green" },
+          { when: "!(data.free[state.h] > 0) && data.near[state.h] > 0", style: "yellow" },
+          { when: "!(data.free[state.h] > 0) && !(data.near[state.h] > 0)", style: "red" }] },
+      ] },
+    ] }],
+    spec: { state: { h: 178 }, data: { free: { 178: 2, 182: 0, 150: 0 }, near: { 182: 3, 150: 0 } } },
+  };
+
+  it("opens the standard number input, OK writes the state and runs «then», Cancel keeps the value", () => {
+    const session = new MockSession(small);
+    session.click("КнопкаРост");
+    expect(session.pending).toMatchObject({ key: "h", title: "Зріст, см", value: 178 });
+    expect(session.expect("dialog() == 'Зріст, см'")).toBe(true);
+    expect(() => session.click("КнопкаРост")).toThrow(/відкрите вікно введення числа/);
+    session.answer("182");
+    expect(session.state.h).toBe(182);
+    expect(session.pending).toBeNull();
+    expect(session.message).toBe("Зріст 182");
+    expect(session.text("КнопкаРост")).toBe("Зріст: 182");
+    session.click("КнопкаРост");
+    session.answer(null);
+    expect(session.state.h).toBe(182);
+    expect(() => session.answer(1)).toThrow(/вікна введення числа немає/);
+  });
+
+  it("scenario step «answer» and the tab color by availability of the recommended size", () => {
+    const session = new MockSession(small);
+    expect(session.styles("СтраницаЛыжи")).toEqual(["green"]);
+    session.step({ click: "КнопкаРост" });
+    session.step({ answer: 182 });
+    expect(session.styles("СтраницаЛыжи")).toEqual(["yellow"]);
+    session.step({ click: "КнопкаРост" });
+    session.step({ answer: "150" });
+    session.step({ expect: "includes(styles('СтраницаЛыжи'), 'red') && dialog() == null" });
+    expect(() => session.answer("abc")).toThrow(/вікна введення числа немає/);
+    session.click("КнопкаРост");
+    expect(() => session.answer("abc")).toThrow(/не число/);
+  });
+});

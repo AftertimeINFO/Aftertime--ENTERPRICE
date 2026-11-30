@@ -22,15 +22,14 @@ export function usePluginPanels() {
 
 /** One panel of a plugin; a failing panel is caught and does not break the card. */
 export function PluginPanel({ id, ...props }: TaskPanelProps & { id: string }) {
-  const panel = usePluginPanels().find((item) => item.id === id);
-  if (!panel) return null;
-  const { Panel } = panel;
+  const Panel = usePluginPanels().find((item) => item.id === id)?.Panel;
+  if (!Panel) return null;
   return <ErrorBoundary key={id}><Panel {...props} /></ErrorBoundary>;
 }
 
 /** All panels one under another (1.20.0 placement; kept for views without toggles). */
 export function TaskPanels(props: TaskPanelProps) {
-  const panels = usePluginPanels();
+  const panels = usePluginPanels().filter((panel) => panel.Panel);
   if (!panels.length) return null;
-  return <>{panels.map(({ id, Panel }) => <ErrorBoundary key={id}><Panel {...props} /></ErrorBoundary>)}</>;
+  return <>{panels.map(({ id, Panel }) => Panel && <ErrorBoundary key={id}><Panel {...props} /></ErrorBoundary>)}</>;
 }

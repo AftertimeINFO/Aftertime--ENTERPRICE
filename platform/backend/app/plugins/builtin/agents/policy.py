@@ -28,7 +28,9 @@ import shlex
 from typing import Any, Iterable
 
 DECISIONS = ("allow", "ask", "deny")
-KINDS = ("tool", "command", "script", "path", "regex")
+# 1.45.0: «hook» - the request of the agent to run a hook of a task (pattern - ids of hooks, * - any); it only answers a
+# plugin that asks a person (the plugin has checked the call: own session, one command), for every task and session
+KINDS = ("tool", "command", "script", "path", "regex", "hook")
 WEIGHT = {"deny": 2, "ask": 1, "allow": 0}
 SHELL_TOOLS = ("Bash",)
 POWERSHELL_TOOLS = ("PowerShell",)
@@ -124,6 +126,10 @@ def validate_rule(rule: dict[str, Any]) -> list[str]:
     return problems
 
 
+def hook_matches(rule: dict[str, Any], hook_id: str) -> bool:
+    return bool(hook_id) and any(pattern == "*" or pattern.lower() == hook_id.lower() for pattern in lines(rule.get("pattern")))
+
+
 def sample_matches(rule: dict[str, Any], sample: str) -> bool:
     kind, patterns = rule.get("kind"), lines(rule.get("pattern"))
     if kind == "command":
@@ -135,6 +141,8 @@ def sample_matches(rule: dict[str, Any], sample: str) -> bool:
         return any(prefix_matches(pattern, words) for pattern in patterns)
     if kind == "path":
         return any(path_matches(pattern, sample) for pattern in patterns)
+    if kind == "hook":
+        return hook_matches(rule, sample.strip())
     if kind == "script":
         body = strip_script(sample)
         return any(regex_matches(pattern, body) for pattern in patterns)
@@ -543,6 +551,22 @@ def python_read_only(code: str, writes: list[str] | None = None) -> str:
         tree = ast.parse(code)
     except SyntaxError as error:
         return f"не розібрано ({error.msg})"
+    # 1.45.0 (вимога користувача 30.11): ``p = 'file.ps1'`` ... ``open(p, 'w')`` - the path is known when the name is given
+    # one string literal and nothing else anywhere (no other assignment, loop, with, del, global): asked before
+    literals: dict[str, str] = {}
+    stores: dict[str, int] = {}
+    bound: set[str] = set()  # global/nonlocal, parameters of functions and lambdas: not a plain literal
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
+                and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            literals[node.targets[0].id] = node.value.value
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            stores[node.id] = stores.get(node.id, 0) + 1
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            bound.update(node.names)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+    known = {name: value for name, value in literals.items() if stores.get(name) == 1 and name not in bound}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -576,6 +600,9 @@ def python_read_only(code: str, writes: list[str] | None = None) -> str:
                     target = node.args[0] if own and node.args else None
                     if writes is not None and isinstance(target, ast.Constant) and isinstance(target.value, str) and target.value.strip():
                         writes.append(target.value)
+                        continue
+                    if writes is not None and isinstance(target, ast.Name) and known.get(target.id, "").strip():
+                        writes.append(known[target.id])  # 1.45.0: a name given one literal
                         continue
                     return "open для запису"
     return ""
@@ -651,7 +678,17 @@ def decide(tool: str, tool_input: Any, contour: str, access: str, rules: Iterabl
         shell_steps(analysis, active, roots, steps)
         return finish(steps, tool, data, analysis)
     if tool in POWERSHELL_TOOLS:
-        script_step({"path": None, "body": str(data.get("command") or ""), "by": "PowerShell"}, active, steps, roots)
+        command = str(data.get("command") or "")
+        script_step({"path": None, "body": command, "by": "PowerShell"}, active, steps, roots)
+        # 1.47.1: a script the command runs (``powershell.exe -File $p``) is decided by its text too, when the runner sent
+        # it (``files``: it reads the .ps1 a call names); the text of the command itself was checked above
+        known = {norm_path(path): body for path, body in (files or {}).items()}
+        variables = ps_variables(command)
+        for found in re.finditer(r"(?i)\s-file\s+('(?:[^']|'')*'|\"(?:[^\"`]|`.)*\"|[^\s;|}]+)", command):
+            path = ps_path(found.group(1), variables)
+            body = known.get(norm_path(path)) if path else None
+            if body is not None:
+                script_step({"path": norm_path(path), "body": body, "by": "powershell -File"}, active, steps, roots)
         return finish(steps, tool, data)
     if tool in FILE_TOOLS:
         path = data.get(FILE_TOOLS[tool]) or ""
@@ -833,6 +870,14 @@ def ps_scratch_writes(body: str, roots: list[str]) -> tuple[str, list[str]]:
         if path and under(path, roots):
             paths.append(path)
             spans.append((found.start(), found.end()))
+    # 1.47.1 (вимога користувача 30.11, #26089: «$p='…\Task\26089\timing.ps1'; … [IO.File]::WriteAllText($p,$s,…)»):
+    # the .NET writers of a whole file - the first argument is the target, as for the cmdlets above
+    for found in re.finditer(r"(?i)\[(?:System\.)?IO\.File\]::(?:WriteAll(?:Text|Lines|Bytes)|AppendAll(?:Text|Lines))\s*\(\s*"
+                             r"('(?:[^']|'')*'|\"(?:[^\"`]|`.)*\"|\$\{?\w+\}?)\s*,", body):
+        path = ps_path(found.group(1), variables)
+        if path and under(path, roots):
+            paths.append(path)
+            spans.append((found.start(), found.start(1)))
     for found in re.finditer(r"(?<![2*\w=-])>>?(?![=>])(?!\s*\$null)(?!&)\s*('(?:[^']|'')*'|\"(?:[^\"`]|`.)*\"|[^\s;|}]+)", body):
         path = ps_path(found.group(1), variables)
         if path and under(path, roots):
@@ -868,6 +913,9 @@ def finish(steps: list[dict[str, Any]], tool: str, data: dict[str, Any], analysi
             "suggest": suggest(steps, tool, data) if decision == "ask" else []}
 
 
+TASK_SEGMENT = re.compile(r"^b?\d{4,}$", re.IGNORECASE)  # the number of a task in a folder name
+
+
 def suggest(steps: list[dict[str, Any]], tool: str, data: dict[str, Any]) -> list[dict[str, Any]]:
     """Drafts of rules that would have allowed what a person is asked about (only commands, paths and tools)."""
     drafts: list[dict[str, Any]] = []
@@ -878,6 +926,10 @@ def suggest(steps: list[dict[str, Any]], tool: str, data: dict[str, Any]) -> lis
         if "→" in subject:
             path = subject.split("→", 1)[1].strip()
             folder = path.rsplit("/", 1)[0] if "/" in path else path
+            # 1.45.0 (вимога користувача 30.11): a folder of a task (…/Task/26089, …/Temp/b26089) - first the rule for all tasks
+            common = "/".join("*" if TASK_SEGMENT.match(part) else part for part in folder.split("/"))
+            if common != folder:
+                drafts.append({"kind": "path", "tool": "", "pattern": f"{common}/**", "title": f"Запис у {common} (усі задачі)"})
             drafts.append({"kind": "path", "tool": "", "pattern": f"{folder}/**", "title": f"Запис у {folder}"})
         elif tool in SHELL_TOOLS and ":" not in (subject.split() or [""])[0]:  # 1.28.0: a URL in the arguments is fine
             words = subject.split()

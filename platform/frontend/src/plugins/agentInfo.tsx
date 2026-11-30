@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, useState } from "react";
 import type { Row } from "../api";
 import { MODE_TITLES, STATUS_TITLES, tokens, usd } from "./agentTranscript";
+import { sessionWait } from "./devTasks";
 
 /**
  * 1.22.0: the side panels of an agent tab - like the panel of the Claude app: what environment the agent works in,
@@ -43,7 +44,7 @@ export function contextShare(tokensUsed: number | null, windowSize = CONTEXT_WIN
 
 const WIDTHS = "aftertime.agents.tab-widths";
 export const PANEL_MIN = 260;
-const DEFAULT_WIDTHS: Record<string, number> = { task: 420, info: 300 };
+const DEFAULT_WIDTHS: Record<string, number> = { task: 420, info: 300, stages: 340 };
 
 export function storedWidths(): Record<string, number> {
   try { return { ...DEFAULT_WIDTHS, ...JSON.parse(window.localStorage.getItem(WIDTHS) || "{}") }; } catch { return { ...DEFAULT_WIDTHS }; }
@@ -84,8 +85,16 @@ export function PanelSplitter({ label, width, onWidth, onReset }: { label: strin
 }
 
 /** The toggle icons of the side panels (top right of the agent tab). */
-export function PanelToggles({ task, info, hasTask, onTask, onInfo }: { task: boolean; info: boolean; hasTask: boolean; onTask: () => void; onInfo: () => void }) {
+export function PanelToggles({ task, info, hasTask, onTask, onInfo, stages, onStages }: {
+  task: boolean; info: boolean; hasTask: boolean; onTask: () => void; onInfo: () => void;
+  /** 1.32.0: the panel «Стадії» (plugin «Хуки задач») - only for a session with a task */
+  stages?: boolean; onStages?: () => void;
+}) {
   return <span className="agents-panel-toggles" role="group" aria-label="Бічні панелі">
+    {hasTask && onStages && <button type="button" className={`icon-toggle ${stages ? "on" : ""}`} aria-pressed={!!stages} onClick={onStages}
+      title={stages ? "Сховати стадії задачі" : "Показати стадії задачі (Розробка, Оновлення, Закриття)"} aria-label="Панель стадій">
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="3" cy="3.5" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="3" cy="8" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="3" cy="12.5" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3 5.1v1.3M3 9.6v1.3M6.5 3.5h7M6.5 8h7M6.5 12.5h5" stroke="currentColor" strokeWidth="1.3" /></svg>
+    </button>}
     {hasTask && <button type="button" className={`icon-toggle ${task ? "on" : ""}`} aria-pressed={task} onClick={onTask}
       title={task ? "Сховати задачу" : "Показати задачу"} aria-label="Панель задачі">
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13 M6 8h5M6 10.5h5M6 13h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
@@ -123,7 +132,7 @@ export function AgentInfoPanel({ info, onClose }: { info: AgentInfo | null; onCl
   return <aside className="agent-info" aria-label="Агент">
     <header>
       <b>Агент</b>
-      <span className={`agent-pill status-${session.status}`}><span className={`agent-dot status-${session.status}`} aria-hidden="true" />{STATUS_TITLES[session.status] || session.status}</span>
+      <span className={`agent-pill status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} title={session.waiting || undefined}><span className={`agent-dot status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} aria-hidden="true" />{STATUS_TITLES[session.status] || session.status}</span>
       <span className="spacer" />
       <button className="link close" onClick={onClose} title="Сховати панель" aria-label="Сховати панель агента">✕</button>
     </header>

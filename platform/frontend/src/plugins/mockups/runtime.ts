@@ -195,6 +195,8 @@ export class MockSession {
   form: string;
   stack: string[] = [];
   message: string | null = null;
+  /** mockups 0.5.0: the open number input (as ``ПоказатьВводЧисла`` of 1C) - the actions after it wait for ``answer``. */
+  pending: { key: string; title: string; value: number; then: any; extra: Row } | null = null;
   log: string[] = [];
   errors: string[] = [];
   readonly data: Row;
@@ -346,10 +348,43 @@ export class MockSession {
         this.log.push(`Відкрито форму «${this.current?.title || id}»`);
       }
       if (action.close) { this.form = this.stack.pop() || this.form; this.log.push("Форму закрито"); }
+      if (action.inputNumber) {
+        // 0.5.0: standard number input of 1C (ПоказатьВводЧисла) - the dialog stays open, the rest goes to ``then``
+        const ask = action.inputNumber;
+        const key = String(ask.set ?? "");
+        if (!key) throw new Error("inputNumber: не вказано ключ стану (set)");
+        const title = String(this.mock(ask.title, extra) ?? "");
+        const start = Number(ask.value !== undefined ? this.mock(ask.value, extra) : this.state[key]);
+        this.pending = { key, title, value: Number.isFinite(start) ? start : 0, then: ask.then, extra };
+        this.log.push(`Відкрито введення числа «${title}»`);
+        return;
+      }
     }
   }
 
+  /** 0.5.0: answer of the open number input: a number - OK (writes ``state.<set>`` and runs ``then``), ``null`` - «Скасувати». */
+  answer(value: any): void {
+    const ask = this.pending;
+    if (!ask) throw new Error("вікна введення числа немає");
+    if (value === null || value === undefined || value === "") {
+      this.pending = null;
+      this.log.push(`Введення «${ask.title}» скасовано`);
+      return;
+    }
+    const number = Number(String(value).replace(",", "."));
+    if (!Number.isFinite(number)) throw new Error(`«${value}» - не число`);
+    this.pending = null;
+    this.state[ask.key] = number;
+    this.log.push(`«${ask.title}» = ${number}`);
+    this.act(ask.then, { ...ask.extra, value: number });
+  }
+
+  private modal(): void {
+    if (this.pending) throw new Error(`відкрите вікно введення числа «${this.pending.title}»`);
+  }
+
   click(name: string): void {
+    this.modal();
     const found = this.find(name);
     if (!found) throw new Error(`елемента «${name}» у формі «${this.current?.title}» немає`);
     if (!this.visible(name)) throw new Error(`«${name}» не видно`);
@@ -359,6 +394,7 @@ export class MockSession {
   }
 
   change(name: string, value: any): void {
+    this.modal();
     const found = this.find(name);
     if (!found) throw new Error(`елемента «${name}» у формі «${this.current?.title}» немає`);
     if (!this.visible(name)) throw new Error(`«${name}» не видно`);
@@ -368,6 +404,7 @@ export class MockSession {
   }
 
   cellClick(name: string, rowIndex: number, col: string): void {
+    this.modal();
     const found = this.find(name);
     if (!found) throw new Error(`таблиці «${name}» немає`);
     if (!this.visible(name)) throw new Error(`«${name}» не видно`);
@@ -384,6 +421,7 @@ export class MockSession {
     return {
       ...FUNCTIONS,
       visible: (name: string) => this.visible(name),
+      dialog: () => (this.pending ? this.pending.title : null),
       text: (name: string) => this.text(name),
       styles: (name: string) => this.styles(name),
       rows: (name: string) => { const found = this.find(name); return found ? this.rows(found.el).length : 0; },
@@ -415,7 +453,8 @@ export class MockSession {
         if (index < 0) throw new Error(`у «${step.click.table}» немає рядка «${step.click.row}»`);
         this.cellClick(String(step.click.table), index, String(step.click.col));
       } else this.click(String(step.click));
-    } else if (step.select || step.input) {
+    } else if (step.answer !== undefined) this.answer(step.answer);
+    else if (step.select || step.input) {
       const target = step.select || step.input;
       this.change(String(target.element), target.value);
     } else if (step.expect !== undefined) {

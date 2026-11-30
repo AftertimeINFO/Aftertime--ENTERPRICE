@@ -172,8 +172,12 @@
 .agents-runner.warn { border-color: #f0bd6388; }
 .agents-problems { color: var(--amber); }
 .agent-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; margin-top: 5px; display: inline-block; }
-.agent-dot.status-running, .agent-dot.status-queued { background: var(--cyan); box-shadow: 0 0 0 3px #4fd1e533; }
-.agent-dot.status-approval { background: var(--amber); }
+.agent-dot.status-running { background: var(--cyan); box-shadow: 0 0 0 3px #4fd1e533; }
+/* 1.30.0: a question to a person - red (as the matrix icon); the queue - yellow, the limit of Claude - orange */
+.agent-dot.status-approval { background: #ff5a5a; }
+.agent-dot.status-queued, .agent-dot.wait-queue { background: var(--agent-wait-queue); box-shadow: 0 0 0 3px #ffd84a33; }
+.agent-dot.wait-limit { background: var(--agent-wait-limit); box-shadow: 0 0 0 3px #ff8c2a33; }
+:root { --agent-wait-queue: #ffd84a; --agent-wait-limit: #ff8c2a; }
 .agent-dot.status-error { background: var(--red); }
 .agent-dot.status-idle { background: var(--signal); }
 .agents-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -236,15 +240,19 @@
 .agent-usage { margin-left: auto; white-space: nowrap; }
 .agent-pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px 1px 7px; color: #e7f0ec; }
 .agent-pill .agent-dot { margin-top: 0; }
-.agent-pill.status-approval { border-color: #f0bd6388; color: var(--amber); }
+.agent-pill.status-approval { border-color: #ff5a5a88; color: #ff5a5a; }
 .agent-pill.status-error { border-color: #ff786d66; color: var(--red); }
-.agent-pill.status-running, .agent-pill.status-queued { border-color: #4fd1e566; color: var(--cyan); }
+.agent-pill.status-running { border-color: #4fd1e566; color: var(--cyan); }
+.agent-pill.status-queued, .agent-pill.wait-queue { border-color: #ffd84a88; color: var(--agent-wait-queue); }
+.agent-pill.wait-limit { border-color: #ff8c2a88; color: var(--agent-wait-limit); }
 .agent-badge { border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: #e7f0ec; }
 .agent-badge.small { padding: 0 6px; font-size: 10px; }
 .agent-badge.test, .agent-badge.prod { border-color: #f0bd6388; color: var(--amber); }
-.agent-state.status-approval { color: var(--amber); }
+.agent-state.status-approval { color: #ff5a5a; }
+.agent-state.status-queued.wait-queue, .agent-state.status-queued { color: var(--agent-wait-queue); }
+.agent-state.status-queued.wait-limit { color: var(--agent-wait-limit); }
 .agent-state.status-error { color: var(--red); }
-.agent-state.status-running, .agent-state.status-queued { color: var(--cyan); }
+.agent-state.status-running { color: var(--cyan); }
 .agent-banner { flex: none; margin: 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); }
 .agent-banner.warn { color: var(--amber); border-color: #f0bd6366; background: #1b1a0f; }
 .agent-banner.error { color: var(--red); border-color: #ff786d66; background: #1f1110; }
@@ -469,6 +477,11 @@
 /* 1.19.0: the agent waits for a person (a question or a permission) - red, the digits stand still */
 .matrix-icon.asking { --code: #ff5a5a; box-shadow: inset 0 0 0 1px #ff5a5a, 0 0 6px #ff5a5a99; }
 .matrix-icon.asking i { animation: none !important; }
+/* 1.30.0: the turn is queued - yellow (a runner, an account, a resource) or orange (the limit of Claude), the digits stand still */
+.matrix-icon.wait-queue { --code: #ffd84a; box-shadow: inset 0 0 0 1px #ffd84a, 0 0 6px #ffd84a77; }
+.matrix-icon.wait-limit { --code: #ff8c2a; box-shadow: inset 0 0 0 1px #ff8c2a, 0 0 6px #ff8c2a88; }
+.app-tab.agent-wait-queue { border-top: 2px solid #ffd84a; background: linear-gradient(#ffd84a1f, transparent 70%); }
+.app-tab.agent-wait-limit { border-top: 2px solid #ff8c2a; background: linear-gradient(#ff8c2a24, transparent 70%); }
 .app-tab .matrix-icon { display: inline-flex; width: 18px; height: 16px; font-size: 7px; line-height: 5px; margin-right: 7px; vertical-align: -3px; }
 .app-tab .matrix-icon i { width: 5px; letter-spacing: -2.2px; }
 /* 1.19.2: the agent tab takes the colour of its state (the words are in its tooltip and aria-label) */
@@ -483,6 +496,10 @@
 .matrix-icon.running i:nth-child(2) { animation-duration: .8s; }
 .matrix-icon.running i:nth-child(3) { animation-duration: 1.4s; }
 @keyframes matrix-fall { from { transform: translateY(-50%); } to { transform: translateY(0); } }
+/* 1.34.0: the agent ended its turn and does nothing - the icon blinks until a person writes to it (1.34.1: 3 times faster) */
+.matrix-icon.finished { animation: agent-finished-blink 0.4s steps(1, end) infinite; }
+@keyframes agent-finished-blink { 50% { opacity: .15; } }
+/* 1.35.1: the same 0.4 s also with reduced motion (the person asked for it) */
 @media (prefers-reduced-motion: reduce) { .matrix-icon.running i { animation-duration: 4s !important; } }
 .dev-task-detail { min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; overflow: hidden; }
 .dev-task-detail > header { display: flex; align-items: center; gap: 8px; flex: none; }
@@ -546,12 +563,67 @@
 .task-chat-message { display: flex; gap: 8px; align-items: flex-end; max-width: 96%; }
 .task-chat-bubble { position: relative; min-width: 0; background: #16262b; border: 1px solid #ffffff10; border-radius: 12px 12px 12px 4px; padding: 6px 10px 4px; display: flex; flex-direction: column; gap: 2px; }
 .task-chat-bubble b { font-size: 12px; }
-.task-chat-bubble time { align-self: flex-end; }
+/* 0.9.0 (1.37.0): files of a chat message */
+.task-chat-images { margin: 4px 0 2px; }
+.task-chat-images li { background: #0f1f19; }
+.task-chat-files { list-style: none; margin: 2px 0; padding: 0; font-size: 12px; }
+.task-chat-files span { color: var(--muted); }
+/* 1.39.0: the attachments of the task; 1.39.1: a part of its own (toggle with a paperclip and the count) */
+.task-attachments .task-chat-files { font-size: 13px; }
+.task-attachments .task-chat-files a { color: #9ec9ff; }
+.task-card-toggles .icon-toggle.with-count { position: relative; }
+.task-card-toggles .icon-toggle .toggle-count { position: absolute; top: -5px; right: -5px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px;
+  background: #64d8cb; color: #08130f; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; }
+.task-attachments .task-chat-files li { padding: 2px 0; }
+.task-attachments .task-chat-files.failed li { color: var(--muted); }
+.task-chat-bubble time { align-self: flex-end; display: inline-flex; align-items: center; gap: 3px; }
+/* 0.7.0: the tick of a message written in Aftertime - pale blue: not yet in Bitrix24, green: in Bitrix24 */
+.task-chat-tick { display: inline-flex; align-items: center; line-height: 0; padding: 0; border: 0; background: none; }
+.task-chat-tick.pending { color: #8fb8dc; opacity: .75; }
+button.task-chat-tick.pending { cursor: pointer; }
+button.task-chat-tick.pending:hover, button.task-chat-tick.pending:focus-visible { opacity: 1; }
+.task-chat-tick.synced { color: #3fb950; }
 .task-chat-compose { flex: none; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; padding: 8px; border-top: 1px solid var(--line); background: #0a1511; }
 .task-chat-compose textarea { flex: 1; min-width: 0; min-height: 36px; resize: none; max-height: 140px; border-radius: 10px; padding: 7px 10px; font: inherit; font-size: 13px; line-height: 1.4; }
 .task-chat-send { flex: none; width: 34px; height: 34px; border-radius: 50%; display: inline-grid; place-items: center; padding: 0; background: #2fc6f6; border: 0; color: #fff; cursor: pointer; }
 .task-chat-send:disabled { background: #2a3b40; color: var(--muted); cursor: default; }
 .task-chat-error { flex-basis: 100%; margin: 0; }
+/* 0.11.0 (Aftertime 1.42.0): reply, mention, change - as in Bitrix24 */
+.task-chat-item.flash .task-chat-bubble { box-shadow: 0 0 0 2px #2fc6f6; transition: box-shadow .3s; }
+.task-chat-message.mine .task-chat-bubble { background: #17313a; }
+.task-chat-message.editing .task-chat-bubble { box-shadow: 0 0 0 1px #e3b341; }
+.task-chat-actions { position: absolute; top: -12px; right: 6px; display: none; gap: 2px; background: #0f1d22; border: 1px solid var(--line); border-radius: 8px; padding: 1px; }
+.task-chat-bubble:hover .task-chat-actions, .task-chat-actions:focus-within { display: inline-flex; }
+.task-chat-actions button { border: 0; background: none; color: #cfe3ea; font-size: 11px; padding: 2px 7px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.task-chat-actions button:hover, .task-chat-actions button:focus-visible { background: #ffffff1a; color: #fff; }
+.task-chat-actions button.danger:hover, .task-chat-actions button.danger:focus-visible { background: #f8514933; color: #ffb3ad; }
+.task-chat-confirm { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; padding: 4px 6px; border-radius: 6px; background: #f851491f; border: 1px solid #f8514966; font-size: 12px; }
+.task-chat-confirm span { flex-basis: 100%; color: #ffd2cd; }
+.task-chat-confirm button { border: 1px solid var(--line); background: #ffffff10; color: #e6edf3; border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+.task-chat-confirm button.danger { background: #da3633; border-color: #da3633; color: #fff; }
+.task-chat-edited { color: var(--muted); font-style: italic; margin-right: 4px; }
+.task-chat-quote { margin: 2px 0 4px; padding: 3px 8px; border-left: 3px solid #2fc6f6; background: #ffffff0d; border-radius: 0 6px 6px 0; font-size: 12px; display: flex; flex-direction: column; gap: 1px; max-height: 120px; overflow: hidden; }
+.task-chat-quote.link { cursor: pointer; }
+.task-chat-quote.link:hover { background: #ffffff17; }
+.task-chat-quote b { color: #9ec9ff; font-size: 11px; }
+.task-chat-quote small { color: var(--muted); font-weight: normal; }
+.task-chat-quote span { white-space: pre-wrap; color: #c9d6d0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.task-chat-compose { position: relative; }
+.task-chat-context { flex-basis: 100%; display: flex; gap: 8px; align-items: center; border-left: 3px solid #2fc6f6; background: #ffffff0d; border-radius: 0 6px 6px 0; padding: 3px 8px; font-size: 12px; min-width: 0; }
+.task-chat-context.edit { border-left-color: #e3b341; }
+.task-chat-context-mark { color: #2fc6f6; font-size: 14px; }
+.task-chat-context.edit .task-chat-context-mark { color: #e3b341; }
+.task-chat-context-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.task-chat-context-text b { font-size: 11px; color: #9ec9ff; }
+.task-chat-context.edit .task-chat-context-text b { color: #e3b341; }
+.task-chat-context-text span { color: #c9d6d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-chat-mentions { position: absolute; left: 8px; right: 50px; bottom: calc(100% - 4px); z-index: 20; list-style: none; margin: 0; padding: 4px; max-height: 260px; overflow: auto; background: #10202a; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 20px #0008; }
+.task-chat-mentions li { display: flex; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+.task-chat-mentions li.on { background: #2fc6f62e; }
+.task-chat-mentions li span { display: flex; flex-direction: column; min-width: 0; }
+.task-chat-mentions li b { font-size: 13px; }
+.task-chat-mentions li small { color: var(--muted); font-size: 11px; }
+.task-chat-mentions.empty { padding: 6px 10px; margin: 0; }
 
 /* devportal 0.5.0 (Aftertime 1.26.0): the card of a person - slides in from the left over the page of the tab */
 .dev-section { position: relative; }
@@ -584,3 +656,111 @@
 .person-link.person-avatar { border-radius: 50%; line-height: 0; flex: none; }
 .person-link.person-avatar:hover { text-decoration: none; box-shadow: 0 0 0 2px #64d8cb; }
 .agent-limit-retry { font-size: 12px; padding: 2px 10px; }
+
+/* agents 0.10.0 (Aftertime 1.31.0) - pictures of a message: pasted (Ctrl+V), dropped, attached */
+.agent-composer { flex-wrap: wrap; }
+.agent-composer > .agent-images.pending { flex: 0 0 100%; padding: 6px 8px 0; }
+.agent-composer.dragging, .agent-prompt.dragging { border-color: #3f9b70; box-shadow: 0 0 0 2px rgba(63, 155, 112, .35) inset; }
+.agent-prompt.dragging textarea { border-color: #3f9b70; }
+.agent-attach { flex: none; align-self: flex-end; min-width: 34px; height: 34px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-size: 16px; cursor: pointer; border-radius: 8px; }
+.agent-attach:hover:not(:disabled) { color: var(--text, #e6f1ec); background: rgba(255, 255, 255, .06); }
+.agent-new .agent-attach { font-size: 13px; height: auto; padding: 6px 10px; border: 1px solid var(--line); }
+.agent-images { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-images li { position: relative; width: 72px; height: 72px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: #0f1f19; }
+.agent-images img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.agent-images.sent { margin: 4px 0 6px; }
+.agent-images.sent li { width: auto; height: auto; max-width: 260px; max-height: 200px; }
+.agent-images.sent img { width: auto; height: auto; max-width: 260px; max-height: 200px; object-fit: contain; }
+.agent-images.sent a { display: block; }
+.agent-prompt .agent-images.pending { margin: 6px 0; }
+.agent-images .agent-image-remove { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; min-height: 0; padding: 0; line-height: 18px; border-radius: 50%;
+  border: 0; background: rgba(0, 0, 0, .7); color: #fff; font-size: 14px; cursor: pointer; }
+.agent-images .agent-image-remove:hover { background: #b3261e; }
+
+/* 1.32.0: the panel «Стадії» of an agent tab and the view «Хуки» (plugin «Хуки задач») */
+.stages-line { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.stage { border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.stage.success { border-left-color: #3ecf8e; }
+.stage.running { border-left-color: #4ea3ff; }
+.stage.failed { border-left-color: #ff5a5a; }
+.stage-head { display: flex; align-items: center; gap: 8px; }
+.stage-head b { flex: 1; }
+.stage-index { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); }
+.stage.success .stage-index { background: #3ecf8e22; border-color: #3ecf8e; color: #3ecf8e; }
+.stage.running .stage-index { border-color: #4ea3ff; color: #4ea3ff; }
+.stage.failed .stage-index { border-color: #ff5a5a; color: #ff5a5a; }
+.stage-state { font-size: 11px; padding: 1px 7px; border-radius: 10px; background: #ffffff10; color: var(--muted); }
+.stage-state.success { color: #3ecf8e; background: #3ecf8e1a; }
+.stage-state.running { color: #4ea3ff; background: #4ea3ff1a; }
+.stage-state.failed { color: #ff7a7a; background: #ff5a5a1a; }
+.stage small, .stage-run small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.stage-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.stage-step { display: flex; gap: 6px; align-items: baseline; font-size: 12px; overflow-wrap: anywhere; }
+.stage-step > span:first-child { flex: none; width: 12px; text-align: center; color: var(--muted); }
+.stage-step.success > span:first-child { color: #3ecf8e; }
+.stage-step.failed > span:first-child, .stage-step.failed b { color: #ff7a7a; }
+.stage-step.running > span:first-child { color: #4ea3ff; }
+.stage-step small { color: var(--muted); }
+.stage-form { display: flex; flex-direction: column; gap: 6px; }
+.stage-form input, .stage-form textarea { width: 100%; box-sizing: border-box; }
+.stage > button, .stage-form > button { align-self: flex-start; }
+.stage-run { display: flex; flex-direction: column; gap: 2px; }
+.stage-run .error-text { color: #ff7a7a; }
+.hooks-view { display: flex; flex-direction: column; gap: 12px; }
+.hooks-toolbar { display: flex; align-items: center; gap: 10px; }
+.hook-card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.hook-card > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hook-card > header .spacer { flex: 1; }
+.hook-card > button { align-self: flex-start; }
+.hook-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.hook-field textarea, .hook-field input { width: 100%; box-sizing: border-box; }
+.hook-actions-help { display: flex; flex-direction: column; gap: 2px; }
+.hooks-runs { width: 100%; border-collapse: collapse; font-size: 12px; }
+.hooks-runs th, .hooks-runs td { text-align: left; vertical-align: top; padding: 4px 6px; border-top: 1px solid var(--line); }
+.hooks-runs tr.failed td:nth-child(5) { color: #ff7a7a; }
+.hooks-runs tr.success td:nth-child(5) { color: #3ecf8e; }
+.stage-note { color: var(--muted); }
+.stage-note.locked { color: var(--amber); }
+.stage-form input:disabled, .stage-form textarea:disabled { opacity: .5; }
+/* 0.3.0 (1.36.0): a done stage - green and folded; «Розробка» in work - blue */
+.stage > details > summary { list-style: none; cursor: pointer; }
+.stage > details > summary::-webkit-details-marker { display: none; }
+.stage > details > summary::after { content: "▾"; color: var(--muted); margin-left: 4px; }
+.stage > details:not([open]) > summary::after { content: "▸"; }
+.stage-body { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+.stage.completed { border-color: #3ecf8e; border-left-color: #3ecf8e; background: #3ecf8e0d; }
+.stage.completed .stage-index { background: #3ecf8e22; border-color: #3ecf8e; color: #3ecf8e; }
+.stage.active { border-left-color: #4ea3ff; }
+.stage.active .stage-index { border-color: #4ea3ff; color: #4ea3ff; }
+.stage-state.active { color: #4ea3ff; background: #4ea3ff1a; }
+.stage-state.done { color: #3ecf8e; background: #3ecf8e1a; }
+/* 0.4.0 (hooks): «Перевірка» waits for a person - amber */
+.stage.review { border-left-color: #f5b942; }
+.stage.review .stage-index { border-color: #f5b942; color: #f5b942; }
+.stage-state.review { color: #f5b942; background: #f5b9421a; }
+/* 1.48.0 («Хуки задач» 0.8.0): «Архівування» waits for «Затвердити» of the creator in Bitrix24 - its icon blinks */
+.stage.control .stage-index { border-color: #f5b942; color: #f5b942; animation: agent-control-blink 1s steps(1, end) infinite; }
+.stage-state.control { color: #f5b942; background: #f5b9421a; animation: agent-control-blink 1s steps(1, end) infinite; }
+.matrix-icon.control { animation: agent-control-blink 1s steps(1, end) infinite; }
+@keyframes agent-control-blink { 50% { opacity: .2; } }
+.stage-buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stage-preview { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 6px; background: #ffffff08; }
+/* 1.38.0: an agent tab of a closed task - green */
+.app-tab.agent-done { border-top: 2px solid #43d17a; }
+
+/* 1.46.0: the queue of messages written while the agent works (as in Claude) */
+.agent-queue { flex: none; margin: 0 0 6px; border: 1px dashed #3f9b70; border-radius: 10px; background: rgba(63, 155, 112, .06); padding: 6px 8px; max-height: 40vh; overflow: auto; }
+.agent-queue > header { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.agent-queue ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.agent-queue li { display: grid; gap: 4px; padding: 6px 8px; border-radius: 8px; background: #0b1814; }
+.agent-queue-text { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.agent-queue-text > span:nth-child(2) { flex: 1; min-width: 0; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.agent-queue-text em { flex: none; font-size: 11px; color: var(--muted); font-style: normal; }
+.agent-queue-no { flex: none; min-width: 18px; height: 18px; border-radius: 9px; background: rgba(63, 155, 112, .25); font-size: 11px; text-align: center; line-height: 18px; }
+.agent-queue-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.agents-view .agent-queue-actions button { padding: 3px 10px; font-size: 12px; }
+
+/* 0.9.0 (hooks): one update of the infobase for several tasks - the queued update and the tasks it covers */
+.stage-state.queued, .stage-run.queued small { color: #ffd84a; }
+.stage-state.queued { background: #ffd84a1a; }
+.stage-covers { display: block; color: #4ea3ff; }

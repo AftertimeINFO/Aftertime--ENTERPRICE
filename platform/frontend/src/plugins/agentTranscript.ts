@@ -2,7 +2,7 @@ import type { Row } from "../api";
 
 /** Agents plugin (1.12.0): events of a session as the items of its transcript (a tool call carries its result). */
 export type TranscriptItem =
-  | { kind: "user"; seq: number; at: string; text: string; mode?: string }
+  | { kind: "user"; seq: number; at: string; text: string; mode?: string; images?: Row[] }
   | { kind: "text" | "thinking" | "notice" | "error"; seq: number; at: string; text: string; sub: boolean }
   | { kind: "tool"; seq: number; at: string; id: string; name: string; input: Row; sub: boolean; result?: { text: string; error: boolean }; denied?: string; decision?: Row; policy?: Row }
   | { kind: "status"; seq: number; at: string; text: string }
@@ -11,7 +11,7 @@ export type TranscriptItem =
 
 export const MODE_TITLES: Record<string, string> = { plan: "Спершу план", default: "Схвалювати все", acceptEdits: "Приймати правки" };
 export const STATUS_TITLES: Record<string, string> = {
-  queued: "у черзі", running: "працює", approval: "чекає схвалення", idle: "готовий", error: "помилка", stopped: "зупинено",
+  queued: "у черзі", running: "працює", approval: "чекає схвалення", idle: "готовий", error: "помилка", stopped: "зупинено", cancelled: "забрано з черги",
 };
 
 /** One line about a tool call, as a person reads it before deciding. */
@@ -45,7 +45,8 @@ export function transcript(events: Row[]): TranscriptItem[] {
     const base = { seq: event.seq, at: event.at };
     switch (event.kind) {
       case "user":
-        items.push({ kind: "user", ...base, text: String(data.text || ""), mode: data.mode });
+        if (data.queued) break; // 1.46.0: a queued message shows in the queue above the field; it enters the conversation when it starts
+        items.push({ kind: "user", ...base, text: String(data.text || ""), mode: data.mode, ...(data.images?.length ? { images: data.images } : {}) });
         break;
       case "text": case "thinking": case "notice": case "error":
         items.push({ kind: event.kind, ...base, text: String(data.text ?? data.value ?? ""), sub: Boolean(data.parent) });

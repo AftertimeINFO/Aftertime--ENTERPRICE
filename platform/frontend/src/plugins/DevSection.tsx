@@ -54,7 +54,8 @@ export function DevSection({ onError, onOpenTab }: { onError: (message: string) 
   useEffect(() => { load(); }, [load]);
   const entries = useMemo(() => (plugins || []).filter((plugin) => plugin.enabled).flatMap((plugin) =>
     plugin.views.filter((item) => PLUGIN_VIEWS[plugin.id]?.[item.id]).map((item) => ({ key: `${plugin.id}/${item.id}`, plugin, item }))), [plugins]);
-  const active = entries.find((entry) => entry.key === view) || (view === MANAGER ? null : entries[0]) || null;
+  const wanted = view === "devportal/time" ? "devportal/stats" : view; // 1.49.0: the time by day is in «Статистика»
+  const active = entries.find((entry) => entry.key === wanted) || (view === MANAGER ? null : entries[0]) || null;
   const pick = (key: string) => {
     setView(key);
     try { window.localStorage.setItem(STORE, key); } catch { /* not kept: fine */ }

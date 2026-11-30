@@ -18,14 +18,16 @@ export type TaskPanelProps = {
 };
 
 export type TaskPanel = {
-  component: ComponentType<TaskPanelProps>; label: string; title: string;
+  /** A part of the card of a Bitrix24 task; 1.38.2: optional - a plugin may give only the tab of the agent session. */
+  component?: ComponentType<TaskPanelProps>; label: string; title: string;
   /** 1.27.0: a tab of its own in the session of an agent with a task (next to «Розмова», «Змінені файли»…). */
   agentTab?: ComponentType<TaskPanelProps>;
 };
 
 export const TASK_PANELS: Record<string, TaskPanel> = {
+  // 1.38.2: the mockup lives in the session of the agent only (tab «Макет»); the part «Макет інтерфейсу» of the Bitrix24
+  // task card was a mistake (decision of the user 30.11) - TaskMockups is no longer attached anywhere
   mockups: {
-    component: lazyView<TaskPanelProps>(() => import("./mockups/TaskMockups").then((module) => module.TaskMockups), "Макети…"),
     label: "Макет",
     title: "Макет інтерфейсу",
     agentTab: lazyView<TaskPanelProps>(() => import("./mockups/AgentMockupTab").then((module) => module.AgentMockupTab), "Макет…"),
@@ -33,7 +35,7 @@ export const TASK_PANELS: Record<string, TaskPanel> = {
 };
 
 /** Task panels of the enabled plugins, in a stable order. */
-export function taskPanels(plugins: PluginInfo[] | null | undefined): { id: string; name: string; label: string; title: string; Panel: ComponentType<TaskPanelProps>; AgentTab?: ComponentType<TaskPanelProps> }[] {
+export function taskPanels(plugins: PluginInfo[] | null | undefined): { id: string; name: string; label: string; title: string; Panel?: ComponentType<TaskPanelProps>; AgentTab?: ComponentType<TaskPanelProps> }[] {
   return (plugins || []).filter((plugin) => plugin.enabled && TASK_PANELS[plugin.id])
     .map((plugin) => ({ id: plugin.id, name: plugin.name, label: TASK_PANELS[plugin.id].label, title: TASK_PANELS[plugin.id].title,
       Panel: TASK_PANELS[plugin.id].component, AgentTab: TASK_PANELS[plugin.id].agentTab }));

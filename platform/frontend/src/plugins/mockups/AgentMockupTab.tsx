@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { TaskPanelProps } from "../extensions";
 import { mockupsApi, SPEC_TEMPLATE, when, WHO, type Mockup } from "./MockupsView";
 import { useCompiled } from "./SpecEditor";
@@ -14,14 +14,24 @@ export function AgentMockupTab({ task, onError }: TaskPanelProps) {
   const taskId = Number(task?.id || task?.task_id || 0) || null;
   const [items, setItems] = useState<Mockup[] | null>(null);
   const [key, setKey] = useState<string | null>(null);
+  // 1.38.1: the session gives a new onError on every render - kept in a ref, so the list is read on its own schedule
+  const errorRef = useRef(onError);
+  errorRef.current = onError;
   const load = useCallback(() => {
     if (!taskId) return;
     mockupsApi.list({ task_id: taskId }).then((rows) => {
       setItems(rows);
       setKey((current) => current && rows.some((row) => row.key === current) ? current : rows[0]?.key ?? null);
-    }).catch((error) => onError(String(error.message || error)));
-  }, [taskId, onError]);
+    }).catch((error) => errorRef.current(String(error.message || error)));
+  }, [taskId]);
   useEffect(() => { load(); }, [load]);
+  // 1.38.1: the agent saves new versions while the tab is open - re-read the list (and with it the version) every
+  // 15 s and when the window gets the focus; a new version re-reads the mockup below
+  useEffect(() => {
+    const timer = window.setInterval(load, REFRESH_EVERY_MS);
+    window.addEventListener("focus", load);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", load); };
+  }, [load]);
   if (!taskId) return <p className="plugin-note">Сесія без задачі Bitrix24 - макетів немає.</p>;
   if (items === null) return <p className="plugin-note">Завантаження макета…</p>;
   const create = async () => {
@@ -36,15 +46,26 @@ export function AgentMockupTab({ task, onError }: TaskPanelProps) {
   </div>;
   return <div className="agent-mockup">
     {items.length > 1 && <div className="mockup-forms">{items.map((item) => <button key={item.key} className={item.key === key ? "on" : ""} onClick={() => setKey(item.key)}>{item.title}</button>)}</div>}
-    {key && <Decision key={key} mockupKey={key} onError={onError} onChanged={load} />}
+    {key && <Decision key={key} mockupKey={key} version={items.find((item) => item.key === key)?.version} onError={onError} onChanged={load} />}
   </div>;
 }
 
-function Decision({ mockupKey, onError, onChanged }: { mockupKey: string; onError: (message: string) => void; onChanged: () => void }) {
+/** 1.38.1: how often the open tab «Макет» asks for a newer version of the mockup. */
+export const REFRESH_EVERY_MS = 15_000;
+
+function Decision({ mockupKey, version, onError, onChanged }: { mockupKey: string; version?: number; onError: (message: string) => void; onChanged: () => void }) {
   const [item, setItem] = useState<Mockup | null>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { mockupsApi.get(mockupKey).then(setItem).catch((error) => onError(String(error.message || error))); }, [mockupKey, onError]);
+  const [reading, setReading] = useState(false);
+  const errorRef = useRef(onError);
+  errorRef.current = onError;
+  const read = useCallback(() => {
+    setReading(true);
+    mockupsApi.get(mockupKey).then(setItem).catch((error) => errorRef.current(String(error.message || error))).finally(() => setReading(false));
+  }, [mockupKey]);
+  // re-read when the list shows another version than the one drawn (saved by the agent or on the page «Макети»)
+  useEffect(() => { read(); }, [read, version]);
   const { compiled } = useCompiled(mockupKey, item ? item.spec || "" : undefined, onError, item?.version);
   if (!item) return <p className="plugin-note">Завантаження…</p>;
   const problems = compiled?.problems || [];
@@ -64,6 +85,7 @@ function Decision({ mockupKey, onError, onChanged }: { mockupKey: string; onErro
         <span className={`mockup-status st-${item.status}`}>{item.status_title}</span>
         <span className="mockup-note">версія {item.version} · {when(item.updated_at)} · {WHO[item.updated_by] || item.updated_by}</span>
         <span className="spacer" />
+        <button disabled={reading} onClick={() => { onChanged(); read(); }} title="Перечитати макет із сервера (вкладка й сама перевіряє нову версію кожні 15 с)">↻</button>
         <a href={`#/dev/mockups/forms/${item.key}`}>Специфікація</a>
       </h4>
       <p className="mockup-note">

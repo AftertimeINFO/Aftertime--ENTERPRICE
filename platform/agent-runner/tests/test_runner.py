@@ -300,7 +300,6 @@ def test_turn_waits_for_background_agents():
         yield SystemMessage("init", {"session_id": "sdk-1", "model": "m"})
         yield TaskStartedMessage("a1", "Explore form")
         yield TaskStartedMessage("a2", "Explore registers")
-        yield TaskStartedMessage("b1", "dev server", task_type="local_bash")  # a shell is not waited for
         yield AssistantMessage([TextBlock("Коли обидва агенти повернуться, складу план.")])
         yield ResultMessage(result="Коли обидва агенти повернуться, складу план.", total_cost_usd=0.1)
         await asyncio.sleep(0.05)
@@ -316,9 +315,36 @@ def test_turn_waits_for_background_agents():
     assert body["status"] == "done" and body["result"] == "План: 1. крок" and body["cost_usd"] == 0.3
     assert seen_after == ["a1"]  # read on past the first result, nothing after the final one
     notices = [event["data"]["text"] for event in api.events if event["kind"] == "notice"]
-    assert notices[0] == "Підагент запущено: Explore form" and "dev server" not in " ".join(notices)
-    assert any(text.startswith("Агент відповів, хід триває: чекаю фонових підагентів: 2") for text in notices)
+    assert notices[0] == "Підагент запущено: Explore form"
+    assert any(text.startswith("Агент відповів, хід триває: чекаю фонових завдань: 2") for text in notices)
     assert "Підагент завершився (completed): форма знайдена" in notices and "Підагент завершився (failed)" in notices
+
+
+def test_turn_waits_for_a_background_shell():
+    """0.9.1 (#26088, 30.11): the agent ran a report as a background Bash and said «чекаю на результат». The turn ended
+    as «Готово» and the result was lost; now the turn waits and the answer after the shell finished closes it."""
+    seen_after: list[str] = []
+
+    async def script(client, options):
+        yield SystemMessage("init", {"session_id": "sdk-1", "model": "m"})
+        yield TaskStartedMessage("b1", "Зріз залишків", task_type="local_bash")
+        yield AssistantMessage([TextBlock("Зріз формується у фоні. Чекаю на результат.")])
+        yield ResultMessage(result="Зріз формується у фоні. Чекаю на результат.", total_cost_usd=0.1)
+        await asyncio.sleep(0.05)
+        yield TaskNotificationMessage("b1", summary="exit 0")
+        seen_after.append("b1")
+        yield AssistantMessage([TextBlock("Залишки: 16")])
+        yield ResultMessage(result="Залишки: 16", total_cost_usd=0.2)
+        seen_after.append("end")
+
+    api = FakeAftertime()
+    body = run(Turn(api, {**SPEC, "resume": None}, fake_sdk(script), lambda event: None))
+    assert body["status"] == "done" and body["result"] == "Залишки: 16"
+    assert seen_after == ["b1"]
+    notices = [event["data"]["text"] for event in api.events if event["kind"] == "notice"]
+    assert notices[0] == "Фонова команда запущена: Зріз залишків"
+    assert "Агент відповів, хід триває: чекаю фонових завдань: 1 (команда «Зріз залишків»)" in notices
+    assert "Фонова команда завершилась (completed): exit 0" in notices
 
 
 def test_turn_without_background_ends_at_result():
@@ -656,3 +682,84 @@ def test_transcript_follows_the_session_to_another_account(tmp_path, monkeypatch
     assert runner_module.carry_transcript("../evil", {"CLAUDE_CONFIG_DIR": str(second)}) is False
     status = runner_module.account_status(None, str(tmp_path / "none"))
     assert status["login"] is False and status.get("missing") is True
+
+
+def test_turn_sends_pasted_images_as_blocks(tmp_path):
+    """0.7.0: pictures of the message - image blocks of the user message and copies in <task folder>/images."""
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+    async def script(client, options):
+        yield SystemMessage("init", {"session_id": "sdk-1", "model": "m"})
+        yield ResultMessage()
+
+    sdk = fake_sdk(script)
+    spec = {**SPEC, "work_dir": str(tmp_path), "images": [{"id": "a" * 32, "name": "Знімок екрана.png", "media_type": "image/png", "data": png}]}
+    body = run(Turn(FakeAftertime(), spec, sdk, lambda event: None))
+    assert body["status"] == "done"
+    prompt = sdk.ClaudeSDKClient.last.prompt
+    assert not isinstance(prompt, str)
+
+    async def first():
+        async for message in prompt:
+            return message
+    message = asyncio.run(first())
+    content = message["message"]["content"]
+    assert content[0]["type"] == "text" and content[0]["text"].startswith("Зроби") and "images" in content[0]["text"]
+    assert content[1] == {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png}}
+    saved = list((tmp_path / "images").iterdir())
+    assert len(saved) == 1 and saved[0].name == "aaaaaaaa-Знімок екрана.png" and saved[0].read_bytes()[:4] == b"\x89PNG"
+
+
+def test_turn_without_images_sends_text():
+    async def script(client, options):
+        yield ResultMessage()
+
+    sdk = fake_sdk(script)
+    run(Turn(FakeAftertime(), SPEC, sdk, lambda event: None))
+    assert sdk.ClaudeSDKClient.last.prompt == "Зроби"
+
+
+def test_files_of_the_task_go_to_the_attachments_folder(tmp_path):
+    # 0.8.0 (Aftertime 1.39.0, B24 26088): the attachments of the Bitrix24 task in <task folder>/attachments
+    import base64
+
+    from pathlib import Path
+
+    from aftertime_agents.runner import save_files
+
+    files = [{"name": "палиці і окуляри.xlsx", "data": base64.b64encode(b"xlsx").decode()},
+             {"name": "a/b:c.png", "data": base64.b64encode(b"png!").decode()}]
+    written = save_files(files, str(tmp_path))
+    assert sorted(Path(path).name for path in written) == ["a_b_c.png", "палиці і окуляри.xlsx"]
+    assert (tmp_path / "attachments" / "палиці і окуляри.xlsx").read_bytes() == b"xlsx"
+    assert save_files(files, str(tmp_path)) == []  # the same size is not rewritten
+    assert save_files(files, None) == [] and save_files([], str(tmp_path)) == []
+
+
+def test_a_batch_aftertime_rejects_does_not_block_the_turn():
+    """0.9.0 (сесія #26088, 30.11): a tool result with \u0000 made Aftertime answer 500 to every batch, so the turn never
+    learnt it was stopped. NUL is replaced before sending; a batch rejected 3 times goes event by event."""
+    class Picky(FakeAftertime):
+        def call(self, method, path, body=None):
+            if path.endswith("/events") and any("BAD" in str(event) for event in body["events"]):
+                self.calls.append((method, path, body))
+                raise OSError(f"HTTP 500 {path}: Internal Server Error")
+            if path.endswith("/events") and any("\x00" in str(event) for event in body["events"]):
+                raise AssertionError("NUL reached Aftertime")
+            return super().call(method, path, body)
+
+    api = Picky()
+    turn = Turn(api, dict(SPEC), fake_sdk(lambda client, options: iter(())), lambda line: None)
+    turn.emit("tool_result", {"content": "a\x00b"})
+    asyncio.run(turn.flush())
+    assert api.events[-1]["data"]["content"] == "a\ufffdb"
+    turn.emit("text", {"text": "BAD"})
+    turn.emit("text", {"text": "good"})
+    for _ in range(3):
+        asyncio.run(turn.flush())
+    assert [event["data"].get("text") for event in api.events[1:]] == [api.events[1]["data"]["text"], "good"]
+    assert "не прийняв" in api.events[1]["data"]["text"] and not turn.buffer
+    api.stop_after_events = 1
+    turn.emit("text", {"text": "ще"})
+    asyncio.run(turn.flush())
+    assert turn.stop is True

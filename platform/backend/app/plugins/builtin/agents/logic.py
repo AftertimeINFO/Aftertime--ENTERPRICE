@@ -123,6 +123,17 @@ def work_dir(root: str | None, session: dict[str, Any]) -> str | None:
     return root + "\\" + name
 
 
+def files_paragraph(files: list[dict[str, Any]], work: str | None) -> str:
+    """1.39.0: the paragraph of the system prompt about the files of the task the runner put into <work>\\attachments."""
+    folder = f"{work}\\attachments"
+
+    def size(value: int) -> str:
+        return f"{value / 1048576:.1f} МБ" if value >= 1048576 else f"{max(1, round(value / 1024))} КБ"
+    lines = [f"- {folder}\\{item['name']} ({size(int(item.get('size') or 0))})" for item in files]
+    return ("Вкладення задачі Bitrix24 (копії, оновлюються перед кожним повідомленням; читай їх, коли вони стосуються задачі - "
+            "таблиці .xlsx/.csv відкривай скриптом, напр. Python openpyxl, картинки й PDF - інструментом Read):\n" + "\n".join(lines))
+
+
 def system_append(session: dict[str, Any], contour_title: str, profile: dict[str, Any], work: str | None = None,
                   extra: list[str] | None = None) -> str:
     """Text added to the Claude Code system prompt: the task, the contour and what the agent may do in it.
@@ -153,8 +164,21 @@ def system_append(session: dict[str, Any], contour_title: str, profile: dict[str
     return "\n".join(parts)
 
 
+def pg_safe(data: Any) -> Any:
+    """1.45.1: the payload without NUL (\\u0000) - PostgreSQL text and JSONB reject it, and one such character (a tool
+    result that read a binary file) made every later event batch of the turn fail with 500, so the runner never saw stop."""
+    if isinstance(data, str):
+        return data.replace("\x00", "�") if "\x00" in data else data
+    if isinstance(data, dict):
+        return {pg_safe(key) if isinstance(key, str) else key: pg_safe(value) for key, value in data.items()}
+    if isinstance(data, (list, tuple)):
+        return [pg_safe(item) for item in data]
+    return data
+
+
 def clip(data: Any, limit: int = MAX_EVENT_BYTES) -> Any:
     """An event payload no bigger than the limit: long strings are cut, the rest kept."""
+    data = pg_safe(data)
     raw = json.dumps(data, ensure_ascii=False, default=str)
     if len(raw.encode("utf-8")) <= limit:
         return data

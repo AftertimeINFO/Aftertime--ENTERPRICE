@@ -3,7 +3,7 @@ import { api, type Row } from "./api";
 import { BpmnEditor } from "./BpmnEditor";
 import type { ReplayRequest } from "./E2ePanel";
 import { MatrixIcon } from "./plugins/devportal";
-import type { AgentMark } from "./plugins/devTasks";
+import { waitTitle, type AgentMark } from "./plugins/devTasks";
 
 /**
  * Tabs of the application (env_ai_dev#8): the section picked in the top menu is always the first tab;
@@ -58,6 +58,13 @@ function agentState(tab: AppTab): { css: string; words: string } {
   if (tab.kind !== "agent" || !tab.mark) return { css: "", words: "" };
   if (tab.mark.asking) return { css: "agent-asking", words: "агент чекає вашої відповіді" };
   if (tab.mark.running) return { css: "agent-running", words: "агент працює" };
+  if (tab.mark.waiting) return { css: `agent-wait-${tab.mark.waiting}`, words: waitTitle(tab.mark.waiting) };
+  // 1.38.0: the task is closed (Bitrix24: completed or waiting for the creator's control) - green
+  // 1.48.0: closed by the hook, but the creator has not approved it yet - the icon blinks
+  if (tab.mark.state === "done" && tab.mark.control) return { css: "agent-done agent-control", words: "задачу закрито, чекає затвердження постановником" };
+  if (tab.mark.state === "done") return { css: "agent-done", words: "задачу закрито" };
+  // 1.34.0: the agent ended its turn and does nothing - its icon blinks
+  if (tab.mark.finished) return { css: "agent-idle agent-finished", words: "агент завершив роботу і чекає наступного повідомлення" };
   return { css: "agent-idle", words: "агент чекає повідомлення" };
 }
 

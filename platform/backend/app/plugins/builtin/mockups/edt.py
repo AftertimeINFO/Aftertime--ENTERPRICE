@@ -25,9 +25,11 @@ class EdtError(Exception):
 
 
 class EdtClient:
-    def __init__(self, url: str, project: str):
+    def __init__(self, url: str, project: str, timeout: float = TIMEOUT, client_name: str = "aftertime-mockups"):
         self.url, self.project = url.rstrip("/"), project
+        self.timeout, self.client_name = timeout, client_name  # 1.32.0: the hooks plugin waits longer (update_database)
         self.session: str | None = None
+        self.structured: dict[str, Any] | None = None
         self._id = 0
 
     def _post(self, client: httpx.Client, body: dict[str, Any]) -> dict[str, Any] | None:
@@ -55,10 +57,10 @@ class EdtClient:
 
     def call(self, tool: str, arguments: dict[str, Any]) -> str:
         try:
-            with httpx.Client(timeout=TIMEOUT) as client:
+            with httpx.Client(timeout=self.timeout) as client:
                 self._id += 1
                 self._post(client, {"jsonrpc": "2.0", "id": self._id, "method": "initialize", "params": {
-                    "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "aftertime-mockups", "version": "0.2.0"}}})
+                    "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": self.client_name, "version": "0.2.0"}}})
                 self._post(client, {"jsonrpc": "2.0", "method": "notifications/initialized"})
                 self._id += 1
                 data = self._post(client, {"jsonrpc": "2.0", "id": self._id, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
@@ -69,6 +71,9 @@ class EdtClient:
         if data.get("error"):
             raise EdtError(f"EDT-MCP: {data['error'].get('message')}")
         result = data.get("result") or {}
+        # 1.33.1: tools of EDT-MCP answer with a short text and the data in ``structuredContent`` (get_applications,
+        # update_database); the hooks plugin reads it from here
+        self.structured = result.get("structuredContent") if isinstance(result.get("structuredContent"), dict) else None
         parts = []
         for item in result.get("content") or []:
             if item.get("type") == "text":
@@ -77,7 +82,8 @@ class EdtClient:
                 parts.append((item.get("resource") or {}).get("text") or "")
         text = "\n".join(parts)
         if result.get("isError"):
-            raise EdtError(f"EDT-MCP {tool}: {text[:400]}")
+            reason = (self.structured or {}).get("error") or (self.structured or {}).get("message") or ""
+            raise EdtError(f"EDT-MCP {tool}: {text[:400]}{f' - {reason}' if reason and str(reason) not in text else ''}")
         return text
 
     def details(self, fqn: str, language: str = "uk") -> str:

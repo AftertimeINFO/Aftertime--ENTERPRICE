@@ -44,6 +44,33 @@ export function FormView(props: Props) {
     </div>
     {session.message && <div className="mf-message" role="status">{session.message}<button type="button" onClick={() => { session.message = null; props.onChange(); }}>OK</button></div>}
     <div className="mf-body"><Stack items={form.children} {...props} /></div>
+    {session.pending && <NumberDialog key={`${session.pending.key}|${session.pending.title}`} {...props} />}
+  </div>;
+}
+
+/** 0.5.0: the standard number input of 1C (ПоказатьВводЧисла) over the form: title, number, OK / Скасувати. */
+function NumberDialog({ session, onChange }: Props) {
+  const ask = session.pending!;
+  const [text, setText] = useState(ask.value ? String(ask.value) : "");
+  const [error, setError] = useState<string | null>(null);
+  const answer = (value: any) => {
+    try { session.answer(value); setError(null); onChange(); }
+    catch (err: any) { setError(err.message); }
+  };
+  return <div className="mf-dialog-back">
+    <div className="mf-dialog" role="dialog" aria-label={ask.title}>
+      <div className="mf-titlebar"><span className="mf-title">{ask.title || "Введіть число"}</span><span className="mf-win-buttons" aria-hidden="true">✕</span></div>
+      <div className="mf-dialog-body">
+        <input className="mf-dialog-input" type="text" inputMode="decimal" autoFocus value={text}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={(event) => { if (event.key === "Enter") answer(text); if (event.key === "Escape") answer(null); }} />
+        {error && <div className="mf-dialog-error">{error}</div>}
+        <div className="mf-dialog-buttons">
+          <button type="button" className="mf-btn default" onClick={() => answer(text)}>OK</button>
+          <button type="button" className="mf-btn" onClick={() => answer(null)}>Скасувати</button>
+        </div>
+      </div>
+    </div>
   </div>;
 }
 
@@ -162,13 +189,18 @@ function Group({ el, ...props }: Props & { el: El }) {
   </div>;
 }
 
+/** 0.5.0: conditional appearance of a page colors its tab (e.g. availability of the recommended size). */
+function tabLook(page: El, props: Props): string {
+  return props.session.appearance(page, {}, String(page.title || page.name)).styles.map((style) => `st-${style}`).join(" ");
+}
+
 function Pages({ el, ...props }: Props & { el: El }) {
   const pages = visibleChildren(el.children, props);
   const [active, setActive] = useState(0);
   const page = pages[Math.min(active, pages.length - 1)];
   return <div className="mf-pages">
     <div className="mf-tabs" role="tablist">{pages.map((item, index) => <button type="button" role="tab" aria-selected={index === active} key={item.name}
-      className={`${index === active ? "on" : ""} ${marked(item, props)}`} onClick={() => setActive(index)}>{item.title || item.name}<Mark el={item} props={props} /></button>)}</div>
+      className={`${index === active ? "on" : ""} ${marked(item, props)} ${tabLook(item, props)}`} onClick={() => setActive(index)}>{item.title || item.name}<Mark el={item} props={props} /></button>)}</div>
     <div className="mf-page">{page && <Stack items={page.children} {...props} />}</div>
   </div>;
 }

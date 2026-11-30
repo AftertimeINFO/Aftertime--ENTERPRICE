@@ -116,6 +116,20 @@ def decide(db: Session, settings: dict[str, Any], profile: dict[str, Any], tool:
     return result
 
 
+def remembered(db: Session, profile: dict[str, Any], hook_id: str) -> dict[str, Any] | None:
+    """1.45.0 (вимога користувача 30.11): a plugin asks a person about a hook of a task - a rule of kind «хук задачі» a
+    person saved earlier answers instead, for every task, session and parameter. Only such rules: a general rule like
+    «Команда curl» must not silence a hook that asks on purpose."""
+    ensure_seeds(db)
+    rules = [rule_view(rule) for rule in db.scalars(select(AgentRule).where(AgentRule.enabled.is_(True), AgentRule.kind == "hook"))]
+    contour, access = profile.get("contour") or "", profile.get("access") or "read"
+    rule = policy.best(rule for rule in rules if policy.applies(rule, contour, access) and policy.hook_matches(rule, hook_id))
+    if rule is None or rule["decision"] == "ask":
+        return None
+    db.execute(update(AgentRule).where(AgentRule.id == rule["id"]).values(hits=AgentRule.hits + 1, last_hit_at=_now()))
+    return rule
+
+
 def subject(tool: str, tool_input: Any) -> str:
     data = tool_input if isinstance(tool_input, dict) else {}
     for key in ("command", "file_path", "notebook_path", "url", "pattern", "query"):

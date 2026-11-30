@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -25,6 +26,7 @@ from . import connections as conns
 from . import logic
 from . import policy, policy_store
 from . import limits as lim
+from . import images as pics
 from .models import AgentApproval, AgentDecision, AgentEvent, AgentRule, AgentSession, AgentTurn
 
 RUNNER_KEY = "agents-runner"  # 1.12.0: one runner; since 1.14.0 every runner has «agents-runner:<name>»
@@ -33,6 +35,8 @@ CONNECTIONS_KEY = "agents-connections"
 SECRET_PREFIX = "plugin.agents.conn."
 ACTIVE = ("queued", "running")
 RUNNER_STALE = timedelta(seconds=90)
+# 1.46.0 (вимога користувача 30.11): messages written while the agent works wait in the queue of the session, as in Claude
+QUEUE_MAX = 10
 
 
 # ------------------------------------------------------------------ connections and runners
@@ -95,10 +99,18 @@ def add_event(db: Session, session: AgentSession, kind: str, data: dict[str, Any
     return event
 
 
+def hook_session(session: AgentSession) -> dict[str, Any]:
+    """1.32.0: the session as plugins see it at the points ``agent_session_created`` and ``agent_policy``."""
+    return {"id": session.id, "task_id": session.task_id, "task_url": session.task_url, "title": session.title,
+            "contour": session.contour, "parent_id": session.parent_id}
+
+
 def refresh_status(db: Session, session: AgentSession) -> str:
     turns = db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id)
-                       .order_by(AgentTurn.created_at.desc()).limit(5)).all()
-    active = next((turn for turn in turns if turn.status in ACTIVE), None)
+                       .order_by(AgentTurn.created_at.desc()).limit(QUEUE_MAX + 5)).all()
+    # 1.46.0: messages queued behind the running one are newer - the running turn decides the status
+    active = next((turn for turn in turns if turn.status == "running"), None) or next((turn for turn in turns if turn.status in ACTIVE), None)
+    turns = [turn for turn in turns if turn.status != "cancelled"]
     if active and active.status == "running":
         pending = db.scalar(select(func.count()).select_from(AgentApproval)
                             .where(AgentApproval.turn_id == active.id, AgentApproval.status == "pending"))
@@ -129,8 +141,37 @@ def profile_for(db: Session, settings: dict[str, Any], contour: str) -> dict[str
         raise HTTPException(422, str(error)) from None
 
 
-def _session_view(session: AgentSession) -> dict[str, Any]:
+def wait_kind(waiting: str | None) -> str | None:
+    """1.30.0: what a queued turn waits for - ``limit`` (the limit of Claude: of the connection, or of every account of
+    the pool) or ``queue`` (a runner, a free account, a resource); the icon is orange or yellow."""
+    if not waiting:
+        return None
+    if waiting.startswith("Чекає відновлення ліміту"):
+        return "limit"
+    if waiting.startswith("Чекає вільний обліковий запис"):
+        reasons = waiting.split(":", 1)[1].split(";") if ":" in waiting else []
+        if reasons and all("- ліміт до" in reason for reason in reasons):
+            return "limit"
+    return "queue"
+
+
+def session_waits(db: Session, ids: list[str]) -> dict[str, str]:
+    """The reason of the oldest queued turn of each session (sessions with no reason are not in the result)."""
+    if not ids:
+        return {}
+    found: dict[str, str] = {}
+    rows = db.execute(select(AgentTurn.session_id, AgentTurn.waiting).where(
+        AgentTurn.session_id.in_(ids), AgentTurn.status == "queued", AgentTurn.waiting.is_not(None))
+        .order_by(AgentTurn.created_at)).all()
+    for session_id, waiting in rows:
+        found.setdefault(session_id, waiting)
+    return found
+
+
+def _session_view(session: AgentSession, waiting: str | None = None) -> dict[str, Any]:
+    queued = session.status == "queued"
     return {
+        "waiting": waiting if queued else None, "wait": (wait_kind(waiting) or "queue") if queued else None,
         "id": session.id, "task_id": session.task_id, "task_url": session.task_url, "title": session.title,
         "contour": session.contour, "mode": session.mode, "model": session.model, "status": session.status,
         "connection": session.connection, "effort": session.effort,
@@ -159,19 +200,41 @@ def _event_view(event: AgentEvent) -> dict[str, Any]:
     return {"seq": event.seq, "turn_id": event.turn_id, "at": event.at, "kind": event.kind, "data": event.data}
 
 
-def queue_turn(db: Session, session: AgentSession, prompt: str, mode: str) -> AgentTurn:
-    if db.scalar(select(func.count()).select_from(AgentTurn)
-                 .where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE))):
+def queue_turn(db: Session, session: AgentSession, prompt: str, mode: str, images: Any = None, queue: bool = False) -> AgentTurn:
+    """A new message of the person. 1.46.0: with ``queue`` a message written while the agent works waits in the queue
+    of the session (``user`` event with ``queued``) and starts after the turns before it, as in Claude; without - 409."""
+    active = db.scalar(select(func.count()).select_from(AgentTurn)
+                       .where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE)))
+    if active and not queue:
         raise HTTPException(409, "Агент ще працює над попереднім повідомленням: дочекайтеся або зупиніть його")
+    if active and active > QUEUE_MAX:
+        raise HTTPException(409, f"У черзі вже {QUEUE_MAX} повідомлень: дочекайтеся, поки агент їх візьме")
     if mode not in logic.MODES:
         raise HTTPException(422, f"Режим: {', '.join(logic.MODES)}")
     turn = AgentTurn(session_id=session.id, prompt=prompt, mode=mode, status="queued")
     db.add(turn)
     db.flush()
     session.mode = mode
-    add_event(db, session, "user", {"text": prompt, "mode": mode}, turn.id)
+    stored = pics.store(session.id, images)  # 1.31.0: pictures of the message (clipboard, drop, attach)
+    add_event(db, session, "user", {"text": prompt, "mode": mode, **({"images": stored} if stored else {}),
+                                    **({"queued": True} if active else {})}, turn.id)
     refresh_status(db, session)
     return turn
+
+
+def first_user_event(db: Session, turn_id: str) -> AgentEvent | None:
+    return db.scalar(select(AgentEvent).where(AgentEvent.turn_id == turn_id, AgentEvent.kind == "user").order_by(AgentEvent.seq).limit(1))
+
+
+def take_back(db: Session, session: AgentSession, turn: AgentTurn) -> dict[str, Any]:
+    """1.46.0: a queued message taken out of the queue (cancel, edit, stop): the text, mode and pictures go back to the field."""
+    turn.status, turn.finished_at, turn.waiting = "cancelled", _now(), None
+    asked = first_user_event(db, turn.id)
+    data = dict(asked.data or {}) if asked else {}
+    images = [{"name": item["name"], "media_type": item.get("media_type") or "image/png", "data": item["data"]}
+              for item in pics.for_runner(session.id, list(data.get("images") or []))]
+    add_event(db, session, "queue", {"action": "cancelled", "turn_id": turn.id}, turn.id)
+    return {"turn_id": turn.id, "prompt": turn.prompt, "mode": turn.mode, "images": images}
 
 
 def deny_pending(db: Session, turn_id: str, message: str) -> int:
@@ -215,9 +278,15 @@ def claim_turn(db: Session, runner: str, settings: dict[str, Any], runner_info: 
     """
     info = {"runner": runner, "engines": {"claude": True}, "claude_login": True, **(runner_info or {})}
     busy = {turn.lock: turn for turn in db.scalars(select(AgentTurn).where(AgentTurn.status == "running", AgentTurn.lock.is_not(None)))}
+    # 1.46.0: one turn of a session at a time, in the order of the queue - a queued message waits for the running one
+    # and for the messages queued before it (also when those wait for a limit or a resource)
+    seen = set(db.scalars(select(AgentTurn.session_id).where(AgentTurn.status == "running")))
     queued = db.scalars(select(AgentTurn).where(AgentTurn.status == "queued").order_by(AgentTurn.created_at)
                         .with_for_update(skip_locked=True)).all()
     for turn in queued:
+        if turn.session_id in seen:
+            continue
+        seen.add(turn.session_id)
         session = db.get(AgentSession, turn.session_id)
         if session is None:
             turn.status, turn.error = "error", "Сесію не знайдено"
@@ -276,6 +345,9 @@ def claim_turn(db: Session, runner: str, settings: dict[str, Any], runner_info: 
             turn.waiting = f"Чекає ресурс {lock}: його змінює сесія «{holder.title if holder else busy[lock].session_id}»"
             continue
         turn.status, turn.lock, turn.runner, turn.started_at, turn.waiting = "running", lock, runner, _now(), None
+        asked = first_user_event(db, turn.id)
+        if asked is not None and (asked.data or {}).get("queued"):  # 1.46.0: the queued message enters the conversation now
+            add_event(db, session, "user", {**{k: v for k, v in (asked.data or {}).items() if k != "queued"}, "from_queue": True}, turn.id)
         add_event(db, session, "status", {"status": "running", "runner": runner, "lock": lock}, turn.id)
         refresh_status(db, session)
         return turn
@@ -285,7 +357,7 @@ def claim_turn(db: Session, runner: str, settings: dict[str, Any], runner_info: 
 def finish_turn(db: Session, turn: AgentTurn, body: dict[str, Any], values: dict[str, Any] | None = None) -> None:
     session = db.get(AgentSession, turn.session_id)
     status = body.get("status") if body.get("status") in ("done", "error", "stopped") else "error"
-    if turn.stop_requested and status == "done":
+    if turn.stop_requested and status in ("done", "error"):  # 1.46.0: an interrupt Claude Code reports as an error is a stop
         status = "stopped"
     turn.status, turn.finished_at = status, _now()
     turn.result = _text(body.get("result"), 20000) or None
@@ -351,6 +423,9 @@ def resume_after_limit(db: Session, session: AgentSession, turn: AgentTurn, body
         return
     resume = AgentTurn(session_id=session.id, prompt=lim.RESUME_PROMPT, mode=turn.mode, status="queued",
                        waiting=f"Чекає відновлення ліміту Claude: {local_time(until, values)}")
+    first = db.scalar(select(func.min(AgentTurn.created_at)).where(AgentTurn.session_id == session.id, AgentTurn.status == "queued"))
+    if first is not None:  # 1.46.0: the interrupted work goes on before the messages the person queued meanwhile
+        resume.created_at = first - timedelta(milliseconds=1)
     db.add(resume)
     db.flush()
     add_event(db, session, "notice", {"text": f"Ліміт Claude вичерпано: робота продовжиться сама після відновлення ліміту ({local_time(until, values)})",
@@ -531,13 +606,15 @@ def router(ctx: Any) -> APIRouter:
         if task:
             query = query.where(AgentSession.task_id == task)
         rows = db.scalars(query.order_by(AgentSession.updated_at.desc()).limit(max(1, min(limit, 500)))).all()
-        return [_session_view(row) for row in rows]
+        waits = session_waits(db, [row.id for row in rows if row.status == "queued"])
+        return [_session_view(row, waits.get(row.id)) for row in rows]
 
     @api.post("/sessions")
     def create_session(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
         prompt = _text(body.get("prompt"), 50000)
-        if not prompt:
+        if not prompt and not body.get("images"):
             raise HTTPException(422, "Напишіть, що має зробити агент")
+        pics.check(body.get("images"))  # 1.31.0: a bad picture creates no session
         values = settings(db)
         contour = _text(body.get("contour"), 80) or "dev"
         profile_for(db, values, contour)
@@ -550,7 +627,7 @@ def router(ctx: Any) -> APIRouter:
         task_id = int(body["task_id"]) if str(body.get("task_id") or "").isdigit() else None
         task: dict[str, Any] = read_task(db, task_id) if task_id else {}
         session = AgentSession(task_id=task_id, task_url=task.get("url"), contour=contour,
-                               title=_text(body.get("title"), 300) or task.get("title") or prompt[:120],
+                               title=_text(body.get("title"), 300) or task.get("title") or prompt[:120] or "Картинка",
                                context=task.get("description") or None, connection=conn["id"], effort=effort,
                                model=_text(body.get("model"), 80) or conn.get("default_model") or "",
                                mode=str(body.get("mode") or "plan"), status="queued")
@@ -558,8 +635,10 @@ def router(ctx: Any) -> APIRouter:
         db.flush()
         if task.get("error"):
             add_event(db, session, "notice", {"text": f"Задачу #{task_id} не прочитано: {task['error']}"})
-        queue_turn(db, session, prompt, session.mode)
+        queue_turn(db, session, prompt, session.mode, body.get("images"))
         db.commit()
+        if task_id:  # 1.32.0: hooks of the task (e.g. «Розробка» - the task moves to the stage of development)
+            hooks.agent_session_created(db, hook_session(session))
         return _session_view(session)
 
     @api.get("/sessions/{session_id}")
@@ -579,7 +658,7 @@ def router(ctx: Any) -> APIRouter:
         title, _ = contour_info(db, session.contour)
         db.commit()
         return {
-            "session": {**_session_view(session), "contour_title": title, "context": session.context},
+            "session": {**_session_view(session, session_waits(db, [session.id]).get(session.id)), "contour_title": title, "context": session.context},
             "events": [_event_view(event) for event in events],
             "more": len(events) == 1000,
             "turns": [_turn_view(turn) for turn in turns],
@@ -652,7 +731,7 @@ def router(ctx: Any) -> APIRouter:
     def send(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
         session = get_session(db, session_id)
         prompt = _text(body.get("prompt"), 50000)
-        if not prompt:
+        if not prompt and not body.get("images"):
             raise HTTPException(422, "Порожнє повідомлення")
         if session.archived:
             raise HTTPException(409, "Сесію заархівовано")
@@ -663,17 +742,67 @@ def router(ctx: Any) -> APIRouter:
                 raise HTTPException(422, f"Модель {model} не дозволена підключенню: {', '.join(allowed)}")
             session.model = model
             add_event(db, session, "notice", {"text": f"Модель змінено: {model}"})
-        turn = queue_turn(db, session, prompt, str(body.get("mode") or session.mode))
+        turn = queue_turn(db, session, prompt, str(body.get("mode") or session.mode), body.get("images"), queue=True)
         db.commit()
         return _turn_view(turn)
+
+    def queued_turn(db: Session, session: AgentSession, turn_id: str) -> AgentTurn:
+        turn = db.get(AgentTurn, turn_id)
+        if turn is None or turn.session_id != session.id:
+            raise HTTPException(404, "Повідомлення не знайдено")
+        if turn.status != "queued":
+            raise HTTPException(409, "Агент уже взяв це повідомлення в роботу")
+        return turn
+
+    @api.post("/sessions/{session_id}/turns/{turn_id}/cancel")
+    def cancel_queued(session_id: str, turn_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.46.0: a message out of the queue before the agent takes it («Редагувати», «Прибрати»): text, mode and pictures back."""
+        session = get_session(db, session_id)
+        back = take_back(db, session, queued_turn(db, session, turn_id))
+        refresh_status(db, session)
+        db.commit()
+        return back
+
+    @api.post("/sessions/{session_id}/turns/{turn_id}/now")
+    def send_now(session_id: str, turn_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.46.0: «Надіслати зараз» - the running turn is interrupted and this queued message goes first, as in Claude."""
+        session = get_session(db, session_id)
+        turn = queued_turn(db, session, turn_id)
+        first = db.scalar(select(func.min(AgentTurn.created_at)).where(AgentTurn.session_id == session.id, AgentTurn.status == "queued"))
+        if first is not None and first < turn.created_at:
+            turn.created_at = first - timedelta(milliseconds=1)
+        interrupted = 0
+        for running in db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id, AgentTurn.status == "running")):
+            deny_pending(db, running.id, "Зупинено: людина надіслала повідомлення з черги")
+            running.stop_requested = True
+            interrupted += 1
+        add_event(db, session, "queue", {"action": "now", "turn_id": turn.id, "interrupted": interrupted}, turn.id)
+        if interrupted:
+            add_event(db, session, "status", {"status": "stop_requested"})
+        refresh_status(db, session)
+        db.commit()
+        return _turn_view(turn)
+
+    @api.get("/sessions/{session_id}/images/{image_id}")
+    def image(session_id: str, image_id: str, db: Session = Depends(get_db)) -> FileResponse:
+        """1.31.0: a picture of a person's message (the conversation shows it, a click opens it whole)."""
+        session = get_session(db, session_id)
+        found = pics.path(session.id, image_id)
+        if found is None:
+            raise HTTPException(404, "Картинки немає")
+        return FileResponse(found, media_type=pics.media_of(found), headers={"Cache-Control": "private, max-age=86400"})
 
     @api.post("/sessions/{session_id}/stop")
     def stop(session_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
         session = get_session(db, session_id)
-        stopped = 0
-        for turn in db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE))):
+        stopped, restored = 0, []
+        for turn in db.scalars(select(AgentTurn).where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE))
+                               .order_by(AgentTurn.created_at)):
             deny_pending(db, turn.id, "Зупинено людиною")
-            if turn.status == "queued":
+            asked = first_user_event(db, turn.id) if turn.status == "queued" else None
+            if asked is not None and (asked.data or {}).get("queued"):
+                restored.append(take_back(db, session, turn))  # 1.46.0: as in Claude - the queue goes back to the field
+            elif turn.status == "queued":
                 turn.status, turn.finished_at = "stopped", _now()
             else:
                 turn.stop_requested = True
@@ -683,14 +812,14 @@ def router(ctx: Any) -> APIRouter:
         add_event(db, session, "status", {"status": "stop_requested"})
         refresh_status(db, session)
         db.commit()
-        return _session_view(session)
+        return {**_session_view(session), "restored": restored}
 
     @api.post("/sessions/{session_id}/fork")
     def fork(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
         """A new session that starts from this one's conversation (SDK fork); the original stays as it was."""
         parent = get_session(db, session_id)
         prompt = _text(body.get("prompt"), 50000)
-        if not prompt:
+        if not prompt and not body.get("images"):
             raise HTTPException(422, "Напишіть, що має зробити агент у новій гілці розмови")
         if not parent.sdk_session_id:
             raise HTTPException(409, "У сесії ще немає розмови агента, яку можна розгалузити")
@@ -704,7 +833,7 @@ def router(ctx: Any) -> APIRouter:
         db.add(child)
         db.flush()
         add_event(db, child, "notice", {"text": f"Гілка сесії «{parent.title}»", "parent_id": parent.id})
-        queue_turn(db, child, prompt, child.mode)
+        queue_turn(db, child, prompt, child.mode, body.get("images"))
         db.commit()
         return _session_view(child)
 
@@ -712,8 +841,10 @@ def router(ctx: Any) -> APIRouter:
     def archive(session_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
         session = get_session(db, session_id)
         flag = bool(body.get("archived", True))
-        if flag and session.status in ("queued", "running", "approval"):
-            raise HTTPException(409, "Спершу зупиніть агента")
+        if flag:
+            # 0.14.0 (вимога користувача 30.11): to the archive - only the stage «Архівування» (plugin «Хуки задач»);
+            # here a session only comes back from the archive
+            raise HTTPException(409, "Сесію архівує лише стадія «Архівування» (панель «Стадії», після закриття задачі)")
         session.archived = flag
         db.commit()
         return _session_view(session)
@@ -903,14 +1034,23 @@ def router(ctx: Any) -> APIRouter:
                                                   + (f" · effort {session.effort}" if session.effort else "")}, turn.id)
         db.commit()
         sources = [part for part in re.split(r"[\s,;]+", str(values.get("setting_sources") or "")) if part in ("user", "project", "local")]
+        asked = db.scalar(select(AgentEvent).where(AgentEvent.turn_id == turn.id, AgentEvent.kind == "user").order_by(AgentEvent.seq).limit(1))
+        turn_images = pics.for_runner(session.id, list(((asked.data or {}) if asked else {}).get("images") or []))
+        # 1.39.0: files of other plugins (extension point agent_files), e.g. the attachments of the Bitrix24 task;
+        # the runner keeps them in <task folder>\attachments, the system prompt names them
+        task_files = hooks.agent_files(db, {**session_data, "contour": session.contour}) if work else []
+        extra = hooks.agent_prompt(db, {**session_data, "contour": session.contour}, profile)
+        if task_files:
+            extra = [logic.files_paragraph(task_files, work), *extra]
         return {
             "turn_id": turn.id, "session_id": session.id, "prompt": turn.prompt, "mode": turn.mode,
             "model": session.model or conn.get("default_model") or None, "resume": session.sdk_session_id, "fork": session.fork_pending,
             "cwd": values.get("cwd"), "setting_sources": sources, "profile": profile,
             # 1.20.0: paragraphs of other plugins (extension point agent_prompt), e.g. the mockups of the task
-            "system_append": logic.system_append(session_data, title, profile, work,
-                                                 hooks.agent_prompt(db, {**session_data, "contour": session.contour}, profile)),
+            "system_append": logic.system_append(session_data, title, profile, work, extra),
             "work_dir": work,
+            "files": task_files,  # 1.39.0: {name, size, data (base64)} - copies into <work_dir>\attachments
+            "images": turn_images,  # 1.31.0: base64 pictures of the message - image blocks of the prompt
             "max_turns": int(values.get("max_turns") or 80),
             "approval_timeout_s": int(float(values.get("approval_timeout_min") or 60) * 60),
             "connection": {key: conn.get(key) for key in ("id", "title", "engine", "auth", "fallback_model", "thinking",
@@ -992,8 +1132,34 @@ def router(ctx: Any) -> APIRouter:
                 db.commit()
                 return {"decision": "deny", "layer": "lock", "reason": reason, "rule_id": None, "rule": None, "steps": [], "suggest": None, "analysis": None}
             turn.lock = profile["lock"]
+        if session is not None:  # 1.32.0: a plugin decides first (hooks: the update of the infobase goes through Aftertime)
+            own = hooks.agent_policy(db, hook_session(session), tool, body.get("input"))
+            if own is not None:
+                if own["decision"] == "deny" and logic.lock_call(profile, tool):
+                    turn.lock = None
+                reason = _text(own.get("reason"), 2000) or f"рішення плагіна {own['plugin']}"
+                layer = f"плагін {own['plugin']}"
+                # 1.45.0: the plugin asks a person - a rule saved earlier («Дозволити й запам'ятати») answers for every task
+                hook_id = str(own.get("hook") or "")
+                rule = policy_store.remembered(db, profile, hook_id) if own["decision"] == "ask" and hook_id else None
+                if rule is not None:
+                    steps = [policy.step(layer, tool, "ask", reason), policy.step("правило", tool, rule["decision"], f"хук {hook_id}", rule)]
+                    result = {"decision": rule["decision"], "layer": "правило", "reason": f"{reason}; вирішено правилом «{rule['title']}»",
+                              "rule_id": rule["id"], "rule": rule["title"], "steps": steps}
+                    if rule["decision"] == "deny" and logic.lock_call(profile, tool):
+                        turn.lock = None
+                    policy_store.record(db, tool, policy_store.subject(tool, body.get("input")), result, contour=profile.get("contour") or "",
+                                        session_id=turn.session_id, turn_id=turn.id)
+                    add_event(db, session, "policy", {"tool": tool, "decision": result["decision"], "layer": "правило", "reason": result["reason"]}, turn.id)
+                    db.commit()
+                    return {**result, "suggest": None, "analysis": None}
+                add_event(db, session, "policy", {"tool": tool, "decision": own["decision"], "layer": layer, "reason": reason}, turn.id)
+                db.commit()
+                suggest = [{**draft, "decision": "allow", "priority": 100} for draft in own.get("suggest") or [] if isinstance(draft, dict)]
+                return {"decision": own["decision"], "layer": layer, "reason": reason, "rule_id": None, "rule": None,
+                        "steps": [policy.step(layer, tool, own["decision"], reason)], "suggest": suggest or None, "analysis": None}
         files = {str(path): str(text)[:policy.MAX_SCRIPT] for path, text in (body.get("files") or {}).items()} if isinstance(body.get("files"), dict) else None
-        work = logic.work_dir(values.get("task_root"), {"id": session.id, "task_id": session.task_id}) if session else None
+        work =logic.work_dir(values.get("task_root"), {"id": session.id, "task_id": session.task_id}) if session else None
         result = policy_store.decide(db, values, profile, _text(body.get("tool"), 200), body.get("input"), cwd=body.get("cwd") or None,
                                      files=files, temp=[str(item) for item in body.get("temp") or []], session_id=turn.session_id, turn_id=turn.id,
                                      work_dir=work)

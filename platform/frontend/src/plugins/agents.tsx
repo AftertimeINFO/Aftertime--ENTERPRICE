@@ -5,10 +5,12 @@ import {
   type TranscriptBlock, type TranscriptItem,
 } from "./agentTranscript";
 import { AgentInfoPanel, type AgentInfo, PanelSplitter, PanelToggles, agentInfo, clampWidth, keepWidths, storedWidths } from "./agentInfo";
+import { StagesPanel } from "./stages";
 import { TaskDetail } from "./devportal";
-import type { AgentMark } from "./devTasks";
+import { TASK_CONTROL, sessionWait, waitTitle, type AgentMark } from "./devTasks";
 import { pluginGet, pluginSend, type PluginViewProps } from "./pluginApi";
 import { renderNote } from "./vaultMarkdown";
+import { MessageImages, PendingImages, useDraftText, useImageAttach } from "./agentImages";
 import { usePluginPanels } from "./TaskPanels";
 import { ErrorBoundary } from "../ui";
 
@@ -86,14 +88,15 @@ export function AgentSessionsView({ plugin, get, onError, openView, openTab, sta
             return <div key={item.id} className={`agent-session-row ${current ? "active" : ""}`}>
               <button className="agent-row-agent" title="Відкрити агента в окремій вкладці" aria-label={`Агент сесії «${item.title}» в окремій вкладці`}
                 onClick={() => openTab ? openTab({ kind: "agent", sessionId: item.id, title: item.title }) : pick()}>
-                <span aria-hidden="true">✦</span><span className={`agent-dot status-${item.status}`} aria-hidden="true" />
+                <span aria-hidden="true">✦</span><span className={`agent-dot status-${item.status} ${sessionWait(item) ? `wait-${sessionWait(item)}` : ""}`} aria-hidden="true" />
               </button>
               <button className="agent-row-name" aria-current={current ? "true" : undefined} title="Відкрити задачу праворуч" onClick={pick}>
                 <b title={item.title}>{item.title}</b>
                 <small>
                   {item.task_id ? <span>#{item.task_id}</span> : null}
                   <span className={`agent-badge small ${item.contour}`}>{String(item.contour).toUpperCase()}</span>
-                  <span className={`agent-state status-${item.status}`}>{STATUS_TITLES[item.status] || item.status}</span>
+                  <span className={`agent-state status-${item.status} ${sessionWait(item) ? `wait-${sessionWait(item)}` : ""}`}
+                    title={item.waiting || waitTitle(sessionWait(item)) || undefined}>{STATUS_TITLES[item.status] || item.status}</span>
                   {item.parent_id ? <span>гілка</span> : null}
                   <time className="agent-session-time">{when(item.updated_at)}</time>
                 </small>
@@ -145,7 +148,9 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
   onCreated: (item: Row) => void; onCancel: () => void; onError: (message: string) => void;
 }) {
   const [taskId, setTaskId] = useState(task), [name, setName] = useState(title), [contour, setContour] = useState("dev");
-  const [mode, setMode] = useState("plan"), [prompt, setPrompt] = useState(""), [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState("plan"), [busy, setBusy] = useState(false);
+  const draft = `new:${task || "-"}`; // 1.31.1: the task of a new agent survives switching tabs, as the message of a session
+  const [prompt, setPrompt] = useDraftText(draft);
   const usable: Row[] = (connections?.items || []).filter((item: Row) => item.enabled);
   const [connection, setConnection] = useState<string>(connections?.default || "");
   const conn = usable.find((item) => item.id === connection) || usable.find((item) => item.id === connections?.default) || usable[0];
@@ -153,15 +158,19 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
   useEffect(() => { setModel(conn?.default_model || ""); setEffort(conn?.effort || ""); }, [conn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setTaskId(task); setName(title); }, [task, title]);
   const chosen = contours.find((item) => item.id === contour);
+  const attach = useImageAttach(onError, draft);
+  const ready = Boolean(prompt.trim() || attach.images.length);
+  const forget = () => { setPrompt(""); attach.clear(); };
   const submit = () => {
     setBusy(true);
-    send<Row>("/sessions", { task_id: taskId || null, title: name, contour, mode, prompt, connection: conn?.id, model, effort })
-      .then(onCreated).catch((error) => onError(String(error.message || error))).finally(() => setBusy(false));
+    send<Row>("/sessions", { task_id: taskId || null, title: name, contour, mode, prompt, connection: conn?.id, model, effort,
+      ...(attach.images.length ? { images: attach.payload() } : {}) })
+      .then((item) => { forget(); onCreated(item); }).catch((error) => onError(String(error.message || error))).finally(() => setBusy(false));
   };
   return <form className="agent-new" onSubmit={(event) => { event.preventDefault(); submit(); }}>
     <header className="agent-new-head">
       <h3>Нова сесія агента</h3>
-      <button type="button" className="link" onClick={onCancel}>Скасувати</button>
+      <button type="button" className="link" onClick={() => { forget(); onCancel(); }}>Скасувати</button>
     </header>
     <fieldset>
       <legend>Задача</legend>
@@ -201,13 +210,17 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
       {conn?.missing?.length > 0 && <p className="agents-problems">Підключенню «{conn.title}» бракує: {conn.missing.join(", ")} («Налаштування агентів → Підключення»).</p>}
       {!usable.length && <p className="agents-problems">Немає увімкнених підключень: «Налаштування агентів → Підключення».</p>}
     </fieldset>
-    <label className="agent-prompt">Завдання агенту
-      <textarea rows={6} value={prompt} placeholder="Що має зробити агент…"
-        onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && prompt.trim()) { event.preventDefault(); submit(); } }} />
+    <label className={`agent-prompt ${attach.dragging ? "dragging" : ""}`} {...attach.drop}>Завдання агенту
+      <PendingImages images={attach.images} onRemove={attach.remove} />
+      <textarea rows={6} value={prompt} placeholder="Що має зробити агент… (картинку можна вставити Ctrl+V або перетягнути)"
+        onPaste={attach.onPaste}
+        onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && ready) { event.preventDefault(); submit(); } }} />
     </label>
+    {attach.pickerInput}
     <div className="agent-actions">
+      <button type="button" className="agent-attach" onClick={attach.pick} title="Додати картинку з файлу (або Ctrl+V у полі, або перетягнути)">📎 Картинка</button>
       <span className="agent-kbd">Ctrl+Enter</span>
-      <button className="primary" disabled={busy || !prompt.trim() || !usable.length} type="submit">{busy ? "Створення…" : "Запустити агента"}</button>
+      <button className="primary" disabled={busy || !ready || !usable.length} type="submit">{busy ? "Створення…" : "Запустити агента"}</button>
     </div>
   </form>;
 }
@@ -255,23 +268,56 @@ export function AgentSessionTab({ sessionId, onError, onTitle, onOpenTab, onMark
   const [infoOpen, setInfoOpen] = useState(storedTabInfo);
   const showInfo = (next: boolean) => { setInfoOpen(next); try { window.localStorage.setItem(TAB_INFO, next ? "1" : "0"); } catch { /* not kept: fine */ } };
   const [info, setInfo] = useState<AgentInfo | null>(null);
+  // 1.32.0: the panel «Стадії» (plugin «Хуки задач»): what Aftertime did at each stage of the task
+  const [stagesOpen, setStagesOpen] = useState(storedTabStages);
+  const showStages = (next: boolean) => { setStagesOpen(next); try { window.localStorage.setItem(TAB_STAGES, next ? "1" : "0"); } catch { /* not kept: fine */ } };
   const [widths, setWidths] = useState(storedWidths);
   const width = (key: string, value: number) => setWidths((now) => { const next = { ...now, [key]: value }; keepWidths(next); return next; });
   useEffect(() => { // a window made narrower keeps the panels within it
-    const fit = () => setWidths((now) => ({ task: clampWidth(now.task, window.innerWidth), info: clampWidth(now.info, window.innerWidth) }));
+    const fit = () => setWidths((now) => ({ task: clampWidth(now.task, window.innerWidth), info: clampWidth(now.info, window.innerWidth),
+      stages: clampWidth(now.stages, window.innerWidth) }));
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
+  // 1.38.0: the task is closed in Bitrix24 (also «Очікує на контроль» after the hook «Закриття задачі») - the icon is green
+  const [sessionRow, setSessionRow] = useState<Row | null>(null);
+  const [taskClosed, setTaskClosed] = useState(false);
+  const [taskStatus, setTaskStatus] = useState(0); // 1.48.0: 4 «Очікує на контроль» - the icon blinks until «Затвердити»
+  const [closedCheck, setClosedCheck] = useState(0);
+  const taskId = sessionRow?.task_id;
+  useEffect(() => {
+    if (!taskId) { setTaskClosed(false); return undefined; }
+    let first = true;
+    const check = () => {
+      tasks<Row>(`/tasks/${taskId}${first && closedCheck ? "?refresh=true" : ""}`, 20_000)
+        .then((value) => { setTaskClosed(value.open === false); setTaskStatus(Number(value.status) || 0); }).catch(() => undefined);
+      first = false;
+    };
+    check();
+    const timer = window.setInterval(check, 60_000);
+    return () => window.clearInterval(timer);
+  }, [taskId, tasks, closedCheck]);
+  useEffect(() => {
+    if (!sessionRow) return;
+    const session = sessionRow;
+    onMark?.({ state: taskClosed ? "done" : "idle", running: String(session.status) === "running", asking: session.status === "approval",
+      waiting: sessionWait(session),
+      finished: !taskClosed && String(session.status) === "idle", // 1.34.0: the agent ended its turn - the tab icon blinks
+      control: taskClosed && taskStatus === TASK_CONTROL }); // 1.48.0: not approved by the creator yet - it blinks too
+  }, [sessionRow, taskClosed, taskStatus]); // eslint-disable-line react-hooks/exhaustive-deps
   const onSession = useCallback((session: Row) => {
     // 1.19.0: the tab shows the agent icon and «#task title»
     onTitle(session.task_id ? `#${session.task_id} ${session.title || ""}`.trim() : session.title || "Агент");
-    onMark?.({ state: "idle", running: ["queued", "running"].includes(String(session.status)), asking: session.status === "approval" });
+    setSessionRow(session);
     setTask((now) => !session.task_id ? null : now?.id === session.task_id ? now
       : { id: session.task_id, url: session.task_url || "", name: session.title || `Задача ${session.task_id}` });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const left = task && aside;
-  const columns = ["minmax(0, 1fr)", ...(left ? ["6px", `${widths.task}px`] : []), ...(infoOpen ? ["6px", `${widths.info}px`] : [])].join(" ");
-  const toggles = <PanelToggles task={!!left} info={infoOpen} hasTask={!!task} onTask={() => showAside(!aside)} onInfo={() => showInfo(!infoOpen)} />;
+  const stagesOn = !!task && stagesOpen;
+  const columns = ["minmax(0, 1fr)", ...(left ? ["6px", `${widths.task}px`] : []), ...(stagesOn ? ["6px", `${widths.stages}px`] : []),
+    ...(infoOpen ? ["6px", `${widths.info}px`] : [])].join(" ");
+  const toggles = <PanelToggles task={!!left} info={infoOpen} hasTask={!!task} onTask={() => showAside(!aside)} onInfo={() => showInfo(!infoOpen)}
+    stages={stagesOn} onStages={() => showStages(!stagesOpen)} />;
   return <div className="plugin-view agents-view agents-fill agents-tab-page panels" style={{ gridTemplateColumns: columns }}>
     <div className="agents-tab-main">
       <SessionPane key={sessionId} id={sessionId} inTab get={get} send={send} contours={contours} onError={onError}
@@ -279,6 +325,9 @@ export function AgentSessionTab({ sessionId, onError, onTitle, onOpenTab, onMark
     </div>
     {left && <PanelSplitter label="Задача" width={widths.task} onWidth={(value) => width("task", value)} onReset={() => width("task", 420)} />}
     {left && <TaskDetail key={task.id} task={task} get={tasks} onError={onError} onClose={() => showAside(false)} closeTitle="Сховати задачу" />}
+    {stagesOn && <PanelSplitter label="Стадії" width={widths.stages} onWidth={(value) => width("stages", value)} onReset={() => width("stages", 340)} />}
+    {stagesOn && <StagesPanel sessionId={sessionId} onClose={() => showStages(false)} onError={onError}
+      onTaskClosed={() => setClosedCheck((value) => value + 1)} />}
     {infoOpen && <PanelSplitter label="Агент" width={widths.info} onWidth={(value) => width("info", value)} onReset={() => width("info", 300)} />}
     {infoOpen && <AgentInfoPanel info={info} onClose={() => showInfo(false)} />}
   </div>;
@@ -317,6 +366,8 @@ function LimitStrip({ limits, connection, onRelease }: { limits?: Row; connectio
 
 const TAB_INFO = "aftertime.agents.tab-info";
 const storedTabInfo = () => { try { return window.localStorage.getItem(TAB_INFO) === "1"; } catch { return false; } };
+const TAB_STAGES = "aftertime.agents.tab-stages";
+const storedTabStages = () => { try { return window.localStorage.getItem(TAB_STAGES) === "1"; } catch { return false; } };
 const TAB_TASK = "aftertime.agents.tab-task";
 const storedTabTask = () => { try { return window.localStorage.getItem(TAB_TASK) !== "0"; } catch { return true; } };
 const TASK_OPEN = "aftertime.agents.task-open";
@@ -337,6 +388,7 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
   const [now, setNow] = useState(Date.now());
   const [mode, setMode] = useState(""), [forking, setForking] = useState(false), [forkContour, setForkContour] = useState("");
   const [model, setModel] = useState("");
+  const [restore, setRestore] = useState<Restored | null>(null);
   const last = useRef(0);
   const chat = useRef<HTMLDivElement | null>(null);
 
@@ -381,21 +433,35 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
   if (!detail || !session) return <p className="plugin-note">Завантаження сесії…</p>;
   const turns: Row[] = detail.turns;
   const waiting = turns.find((turn) => turn.status === "queued" && turn.waiting);
-  const current = [...turns].reverse().find((turn) => ACTIVE.has(turn.status));
+  // 1.46.0: messages waiting behind the running one (or behind the first queued one, while it waits for a runner)
+  const queuedTurns = turns.filter((turn) => turn.status === "queued");
+  const running = turns.find((turn) => turn.status === "running");
+  const held = running ? queuedTurns : queuedTurns.slice(1);
+  const current = running || queuedTurns[0];
+  const giveBack = (items: Row[]) => {
+    const list = items.filter(Boolean);
+    if (!list.length) return;
+    setRestore({ seq: Date.now(), prompt: list.map((item) => String(item.prompt || "")).filter(Boolean).join("\n\n"), images: list.flatMap((item) => item.images || []) });
+    const back = list[list.length - 1]?.mode;
+    if (back) setMode(back);
+  };
+  const editQueued = (turn: Row) => send<Row>(`/sessions/${id}/turns/${turn.id}/cancel`).then((back) => { giveBack([back]); load(); onChanged(); })
+    .catch((error) => onError(String(error.message || error)));
   const lastActivity = blocks.length ? blocks[blocks.length - 1].key : "";
-  const submit = (prompt: string) => {
+  const submit = (prompt: string, images: Row[] = []) => {
+    const pictures = images.length ? { images } : {}; // 1.31.0: pasted pictures go with the message
     if (forking) {
-      send<Row>(`/sessions/${id}/fork`, { prompt, mode, contour: forkContour }).then((child) => onOpen(child.id, child.title)).catch((error) => onError(String(error.message || error)));
+      send<Row>(`/sessions/${id}/fork`, { prompt, mode, contour: forkContour, ...pictures }).then((child) => onOpen(child.id, child.title)).catch((error) => onError(String(error.message || error)));
       setForking(false);
     } else {
       setFollowing(true);
-      act(send(`/sessions/${id}/messages`, { prompt, mode, ...(model && model !== session.model ? { model } : {}) }));
+      act(send(`/sessions/${id}/messages`, { prompt, mode, ...pictures, ...(model && model !== session.model ? { model } : {}) }));
     }
   };
   return <div className="agent-session">
     <header className="agent-head">
       <div className="agent-head-title">
-        <span className={`agent-pill status-${session.status}`}><span className={`agent-dot status-${session.status}`} aria-hidden="true" />{STATUS_TITLES[session.status] || session.status}</span>
+        <span className={`agent-pill status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} title={session.waiting || undefined}><span className={`agent-dot status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} aria-hidden="true" />{STATUS_TITLES[session.status] || session.status}</span>
         <h3 title={session.title}>{session.title}</h3>
         <span className="agent-usage" title={`Підключення: ${session.connection || "—"}`
           + (detail.subscription ? "\nПідписка Claude: це оцінка за цінами API, а не списання - підписка обмежена лімітами" : "")
@@ -429,8 +495,12 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
           </select>}
           {!inTab && onOpenTab && <button onClick={() => onOpenTab(id, session.title)} title="Відкрити агента в окремій вкладці">⧉ Вкладкою</button>}
           {active
-            ? <button className="danger" onClick={() => act(send(`/sessions/${id}/stop`))}>■ Зупинити</button>
-            : <button onClick={() => act(send(`/sessions/${id}/archive`, { archived: !session.archived }))}>{session.archived ? "З архіву" : "В архів"}</button>}
+            ? <button className="danger" title={held.length ? "Зупинити агента; повідомлення з черги повернуться в поле для редагування" : "Зупинити агента"}
+              onClick={() => act(send<Row>(`/sessions/${id}/stop`).then((stopped) => giveBack(stopped?.restored || [])))}>■ Зупинити</button>
+            : session.archived
+              // 1.44.0 (вимога користувача 30.11): «В архів» прибрано - архівує лише стадія «Архівування» панелі «Стадії»
+              ? <button onClick={() => act(send(`/sessions/${id}/archive`, { archived: false }))}>З архіву</button>
+              : null}
           {headerExtra}
         </div>
       </div>
@@ -443,9 +513,11 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
       <div className="agent-chat-wrap">
         <div className="agent-chat" ref={chat} aria-label="Переписка з агентом" onScroll={(event) => { const el = event.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 80); }}>
           <OpenCalls.Provider value={new Set((detail.approvals as Row[]).map((item) => String(item.tool_use_id || "")))}>
+            <SessionOf.Provider value={id}>
             {blocks.map((block) => block.type === "activity"
               ? <ActivityBlock key={block.key} block={block} live={active && block.key === lastActivity} />
               : <TranscriptRow key={block.key} item={block.item} />)}
+            </SessionOf.Provider>
           </OpenCalls.Provider>
           {active && !detail.approvals.length && <p className="agent-working" role="status">
             <span className="agent-spinner" aria-hidden="true" />{session.status === "queued" ? (waiting ? `${waiting.waiting} - хід почнеться сам${limitUse(detail.limits)}` : "У черзі ранера") : "Агент працює"}{current?.started_at ? ` · ${elapsed(current.started_at, now)}` : ""}
@@ -457,7 +529,10 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
       {(detail.approvals as Row[]).length > 0 && <div className="agent-approvals" aria-label="Чекають вашого рішення">
         {(detail.approvals as Row[]).map((item) => <ApprovalCard key={item.id} item={item} onDecide={(body) => act(send(`/approvals/${item.id}`, body))} />)}
       </div>}
-      <Composer blocked={active && !forking} forking={forking} onSubmit={submit} />
+      <QueuePanel turns={held} sessionId={id} events={events} onNow={(turn) => act(send(`/sessions/${id}/turns/${turn.id}/now`))} onEdit={editQueued}
+        onDrop={(turn) => act(send(`/sessions/${id}/turns/${turn.id}/cancel`))} />
+      <Composer session={id} blocked={false} busy={active && !forking} forking={forking} onSubmit={submit} onError={onError}
+        restore={restore} onEditLast={held.length ? () => editQueued(held[held.length - 1]) : undefined} />
     </>}
     {tab !== "chat" && <div className="agent-tab-body">
       {tab === "files" && <FilesTab files={detail.files} />}
@@ -510,10 +585,15 @@ function ActivityBlock({ block, live }: { block: Extract<TranscriptBlock, { type
   </details>;
 }
 
+/** 1.31.0: the session of the conversation - the address of the pictures of its messages. */
+const SessionOf = createContext<string>("");
+
 function TranscriptRow({ item }: { item: TranscriptItem }) {
+  const sessionId = useContext(SessionOf);
   switch (item.kind) {
     case "user":
-      return <div className="agent-msg user"><div className="agent-msg-head">Ви · {time(item.at)}{item.mode ? ` · ${MODE_TITLES[item.mode] || item.mode}` : ""}</div><Markdown text={item.text} /></div>;
+      return <div className="agent-msg user"><div className="agent-msg-head">Ви · {time(item.at)}{item.mode ? ` · ${MODE_TITLES[item.mode] || item.mode}` : ""}</div>
+        <MessageImages sessionId={sessionId} images={item.images} />{item.text ? <Markdown text={item.text} /> : null}</div>;
     case "text":
       return <div className={`agent-msg assistant ${item.sub ? "sub" : ""}`}><div className="agent-msg-head">{item.sub ? "Субагент" : "Агент"} · {time(item.at)}</div><Markdown text={item.text} /></div>;
     case "thinking":
@@ -664,7 +744,7 @@ function ToolApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row)
 }
 
 /** A rule a person is about to save from an approval: what it matches and where it applies. */
-const SCOPE_TITLES: Record<string, string> = { group: "вид операції", tool: "лише цей інструмент", server: "увесь сервер MCP" };
+const SCOPE_TITLES: Record<string, string> = { group: "вид операції", tool: "лише цей інструмент", server: "увесь сервер MCP", hook: "хук задачі" };
 
 function RuleDraft({ draft, drafts = [], onChange }: { draft: Row; drafts?: Row[]; onChange: (draft: Row) => void }) {
   const index = Math.max(0, drafts.findIndex((item) => item.tool === draft.tool && item.pattern === draft.pattern));
@@ -679,11 +759,11 @@ function RuleDraft({ draft, drafts = [], onChange }: { draft: Row; drafts?: Row[
     <label>Де <select value={draft.contour === "*" ? "*" : ""} onChange={(event) => onChange({ ...draft, contour: event.target.value || undefined })}>
       <option value="*">у всіх контурах (універсальне)</option><option value="">лише в цьому контурі</option>
     </select></label>
-    <small>{RULE_KINDS[draft.kind] || draft.kind}{draft.kind === "command" ? " - збіг за початком команди (слова; * - будь-яке слово)" : draft.kind === "path" ? " - glob шляху (** - будь-які теки)" : ""}</small>
+    <small>{RULE_KINDS[draft.kind] || draft.kind}{draft.kind === "command" ? " - збіг за початком команди (слова; * - будь-яке слово)" : draft.kind === "path" ? " - glob шляху (** - будь-які теки)" : draft.kind === "hook" ? " - ідентифікатор хука (* - будь-який); діє для всіх задач, сесій і параметрів запиту" : ""}</small>
   </div>;
 }
 
-export const RULE_KINDS: Record<string, string> = { tool: "інструмент", command: "команда", script: "скрипт", path: "шлях", regex: "вираз" };
+export const RULE_KINDS: Record<string, string> = { tool: "інструмент", command: "команда", script: "скрипт", path: "шлях", regex: "вираз", hook: "хук задачі" };
 export const DECISION_TITLES: Record<string, string> = { allow: "дозволити", ask: "спитати людину", deny: "заборонити" };
 
 export function PolicySteps({ steps }: { steps: Row[] }) {
@@ -694,8 +774,51 @@ export function PolicySteps({ steps }: { steps: Row[] }) {
 }
 
 /** The message field under the conversation; its mode and branch are set in the bar on top. */
-function Composer({ blocked, forking, onSubmit }: { blocked: boolean; forking: boolean; onSubmit: (prompt: string) => void }) {
-  const [prompt, setPrompt] = useState("");
+export type Restored = { seq: number; prompt: string; images: Row[] };
+
+/** 1.46.0 (вимога користувача 30.11): the messages written while the agent works, above the field, as in Claude -
+ * each goes to the agent when the turn before it ends; «Надіслати зараз» interrupts the turn and sends it first,
+ * «Редагувати» (or ↑ in the empty field) takes it back into the field, «×» drops it. */
+function QueuePanel({ turns, sessionId, events, onNow, onEdit, onDrop }: {
+  turns: Row[]; sessionId: string; events: Row[]; onNow: (turn: Row) => void; onEdit: (turn: Row) => void; onDrop: (turn: Row) => void;
+}) {
+  if (!turns.length) return null;
+  const images = new Map(events.filter((event) => event.kind === "user" && event.data?.queued).map((event) => [event.turn_id, event.data.images || []]));
+  return <section className="agent-queue" aria-label="Черга повідомлень">
+    <header>У черзі: {turns.length} · підуть агенту по черзі, щойно він завершить поточний хід</header>
+    <ol>{turns.map((turn, index) => <li key={turn.id}>
+      <div className="agent-queue-text">
+        <span className="agent-queue-no">{index + 1}</span>
+        <span title={turn.prompt}>{String(turn.prompt || "").trim() || "(картинка без тексту)"}</span>
+        {turn.mode ? <em>{MODE_TITLES[turn.mode] || turn.mode}</em> : null}
+      </div>
+      <MessageImages sessionId={sessionId} images={images.get(turn.id)} />
+      <div className="agent-queue-actions">
+        <button type="button" onClick={() => onNow(turn)} title="Зупинити поточний хід агента й надіслати це повідомлення негайно">↑ Надіслати зараз</button>
+        <button type="button" onClick={() => onEdit(turn)} title="Забрати з черги в поле повідомлення для редагування (↑ у порожньому полі - останнє)">✎ Редагувати</button>
+        <button type="button" className="link" onClick={() => onDrop(turn)} aria-label="Прибрати з черги" title="Прибрати з черги">×</button>
+      </div>
+    </li>)}</ol>
+  </section>;
+}
+
+function Composer({ session, blocked, busy = false, forking, restore, onEditLast, onSubmit, onError }: {
+  session: string; blocked: boolean; busy?: boolean; forking: boolean; restore?: Restored | null; onEditLast?: () => void;
+  onSubmit: (prompt: string, images: Row[]) => void; onError: (message: string) => void;
+}) {
+  // 1.31.1: a draft per session - switching to «Змінені файли» or another tab of the application does not lose it
+  const [prompt, setPrompt] = useDraftText(`session:${session}`);
+  const attach = useImageAttach(onError, `session:${session}`);
+  const ready = Boolean(prompt.trim() || attach.images.length);
+  // 1.46.0: a message taken back from the queue («Редагувати», «Зупинити») comes into the field after what is written there
+  const restoredSeq = useRef(0);
+  useEffect(() => {
+    if (!restore || restore.seq === restoredSeq.current) return;
+    restoredSeq.current = restore.seq;
+    setPrompt(prompt.trim() ? `${restore.prompt}\n\n${prompt}` : restore.prompt);
+    if (restore.images.length) attach.put(restore.images as { name: string; media_type: string; data: string }[]);
+    area.current?.focus();
+  }, [restore]); // eslint-disable-line react-hooks/exhaustive-deps
   const area = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => { // grows with the text up to ~8 lines, then scrolls inside
     const el = area.current;
@@ -704,15 +827,28 @@ function Composer({ blocked, forking, onSubmit }: { blocked: boolean; forking: b
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [prompt]);
   const submit = () => {
-    if (!prompt.trim() || blocked) return;
-    onSubmit(prompt);
+    if (!ready || blocked) return;
+    onSubmit(prompt, attach.payload());
     setPrompt("");
+    attach.clear();
   };
-  return <form className={`agent-composer ${blocked ? "blocked" : ""}`} onSubmit={(event) => { event.preventDefault(); submit(); }}>
-    <textarea ref={area} rows={1} value={prompt} disabled={blocked} aria-label="Повідомлення агенту"
-      placeholder={blocked ? "Агент працює - дочекайтеся відповіді або зупиніть його" : forking ? "Нова гілка розмови: що агент має зробити інакше… (Enter - надіслати, Shift+Enter - новий рядок)" : "Наступне повідомлення агенту… (Enter - надіслати, Shift+Enter - новий рядок)"}
-      onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); } }} />
-    <button className="primary" type="submit" disabled={!prompt.trim() || blocked} title="Enter (Shift+Enter - новий рядок)">{forking ? "Почати гілку" : "Надіслати"}</button>
+  // 1.31.0: a picture is pasted (Ctrl+V), dropped on the field or attached with 📎, as in Claude
+  return <form className={`agent-composer ${blocked ? "blocked" : ""} ${attach.dragging ? "dragging" : ""} ${attach.images.length ? "has-images" : ""}`}
+    onSubmit={(event) => { event.preventDefault(); submit(); }} {...attach.drop}>
+    <PendingImages images={attach.images} onRemove={attach.remove} />
+    {attach.pickerInput}
+    <button type="button" className="agent-attach" disabled={blocked} onClick={attach.pick} aria-label="Додати картинку"
+      title="Додати картинку з файлу (або вставити Ctrl+V, або перетягнути в поле)">📎</button>
+    <textarea ref={area} rows={1} value={prompt} disabled={blocked} aria-label="Повідомлення агенту" onPaste={attach.onPaste}
+      placeholder={blocked ? "Агент працює - дочекайтеся відповіді або зупиніть його" : forking ? "Нова гілка розмови: що агент має зробити інакше… (Enter - надіслати, Shift+Enter - новий рядок, Ctrl+V - картинка)"
+        : busy ? "Агент працює: повідомлення стане в чергу й піде агенту, щойно він завершить хід (Enter - у чергу, ↑ - редагувати останнє з черги)"
+        : "Наступне повідомлення агенту… (Enter - надіслати, Shift+Enter - новий рядок, Ctrl+V - картинка)"}
+      onChange={(event) => setPrompt(event.target.value)} onKeyDown={(event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); submit(); }
+        // 1.46.0: as in Claude - ↑ in an empty field takes the last queued message back for editing
+        else if (event.key === "ArrowUp" && !prompt && !attach.images.length && onEditLast) { event.preventDefault(); onEditLast(); }
+      }} />
+    <button className="primary" type="submit" disabled={!ready || blocked} title={busy && !forking ? "Агент працює: повідомлення стане в чергу (Enter)" : "Enter (Shift+Enter - новий рядок)"}>{forking ? "Почати гілку" : busy ? "У чергу" : "Надіслати"}</button>
   </form>;
 }
 

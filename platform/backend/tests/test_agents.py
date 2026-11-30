@@ -146,7 +146,9 @@ def test_turn_flow(api):
     first = client.post(f"{base}/sessions", json={"prompt": "Зроби A", "contour": "dev", "mode": "plan", "title": "A"}).json()
     second = client.post(f"{base}/sessions", json={"prompt": "Зроби B", "contour": "dev", "mode": "default", "title": "B"}).json()
     assert first["status"] == "queued"
-    assert client.post(f"{base}/sessions/{first['id']}/messages", json={"prompt": "ще"}).status_code == 409
+    held = client.post(f"{base}/sessions/{first['id']}/messages", json={"prompt": "ще"}).json()  # 1.46.0: queued, not 409
+    assert held["status"] == "queued"
+    assert client.post(f"{base}/sessions/{first['id']}/turns/{held['id']}/cancel").json()["prompt"] == "ще"
 
     turn = client.post(f"{base}/runner/claim").json()
     assert turn["session_id"] == first["id"] and turn["profile"]["lock"] == "edt:CORE_DEV" and turn["mode"] == "plan"
@@ -164,7 +166,7 @@ def test_turn_flow(api):
                         json={"tool": "ExitPlanMode", "tool_use_id": "u2", "input": {"plan": "1. ..."}}).json()
     detail = client.get(f"{base}/sessions/{first['id']}").json()
     assert detail["session"]["status"] == "approval" and detail["approvals"][0]["tool"] == "ExitPlanMode"
-    assert [e["kind"] for e in detail["events"]][:2] == ["user", "status"]
+    assert [e["kind"] for e in detail["events"] if not e["data"].get("queued") and e["kind"] != "queue"][:2] == ["user", "status"]
     assert detail["files"][0]["path"] == "D:/x.ps1"
     decided = client.post(f"{base}/approvals/{asked['id']}", json={"decision": "allow", "mode_after": "acceptEdits"}).json()
     assert decided["status"] == "allow"
@@ -214,6 +216,44 @@ def test_turn_flow(api):
     assert client.get(f"{base}/runner").json()["online"] is True
     contours = {c["id"]: c for c in client.get(f"{base}/contours").json()}
     assert contours["dev"]["access"] == "write"
+
+
+def test_queue_of_messages_like_claude(api):
+    """1.46.0 (вимога користувача 30.11): a message written while the agent works waits in the queue and goes after the
+    turn; «Надіслати зараз» interrupts the turn and sends it first; «Редагувати» and «Зупинити» give it back to the field."""
+    client, _ = api
+    base = "/api/v1/plugins/agents"
+    session = client.post(f"{base}/sessions", json={"prompt": "A", "contour": "dev", "mode": "default", "title": "Черга"}).json()
+    running = client.post(f"{base}/runner/claim").json()
+    assert running["prompt"] == "A"
+    b = client.post(f"{base}/sessions/{session['id']}/messages", json={"prompt": "B"}).json()
+    c = client.post(f"{base}/sessions/{session['id']}/messages", json={"prompt": "C", "mode": "plan"}).json()
+    detail = client.get(f"{base}/sessions/{session['id']}").json()
+    assert detail["session"]["status"] == "running"
+    assert [e["data"].get("queued") for e in detail["events"] if e["kind"] == "user"] == [None, True, True]
+    assert client.post(f"{base}/runner/claim").json() is None  # one turn of a session at a time
+
+    client.post(f"{base}/sessions/{session['id']}/turns/{c['id']}/now")  # C first, A interrupted
+    assert client.post(f"{base}/runner/turns/{running['turn_id']}/events", json={"events": []}).json() == {"stop": True}
+    # an interrupt Claude Code reports as an error is a stop
+    assert client.post(f"{base}/runner/turns/{running['turn_id']}/finish", json={"status": "error", "error": "[ede_diagnostic]"}).json()["status"] == "stopped"
+    second = client.post(f"{base}/runner/claim").json()
+    assert second["prompt"] == "C" and second["mode"] == "plan"
+    started = [e for e in client.get(f"{base}/sessions/{session['id']}").json()["events"] if e["kind"] == "user"]
+    assert started[-1]["data"] == {"text": "C", "mode": "plan", "from_queue": True}
+
+    back = client.post(f"{base}/sessions/{session['id']}/turns/{b['id']}/cancel").json()  # «Редагувати»
+    assert back["prompt"] == "B" and back["images"] == []
+    assert client.post(f"{base}/sessions/{session['id']}/turns/{b['id']}/cancel").status_code == 409
+    assert client.post(f"{base}/sessions/{session['id']}/turns/{second['turn_id']}/now").status_code == 409  # already running
+
+    client.post(f"{base}/sessions/{session['id']}/messages", json={"prompt": "D"})
+    stopped = client.post(f"{base}/sessions/{session['id']}/stop").json()
+    assert [item["prompt"] for item in stopped["restored"]] == ["D"]
+    client.post(f"{base}/runner/turns/{second['turn_id']}/finish", json={"status": "done"})
+    assert client.post(f"{base}/runner/claim").json() is None
+    assert client.get(f"{base}/sessions/{session['id']}").json()["session"]["status"] == "stopped"
+    assert logic.pg_safe({"a\x00": ["b\x00"]}) == {"a�": ["b�"]}  # 1.45.1
 
 
 def test_parallel_sessions_lock_only_calls(api):
@@ -375,3 +415,29 @@ def test_permission_engine_api(api):
     assert saved["enabled"] is False
     assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json={"tool": "Bash", "input": {"command": "make test"}}).json()["decision"] == "ask"
     assert client.delete(f"{base}/policy/rules/{rule['id']}").json() == {"deleted": rule["id"]}
+
+
+PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+
+def test_message_with_pasted_image(api, tmp_path, monkeypatch):
+    """1.31.0: pictures of a message - checked, kept on disk, described in the event, given to the runner as base64."""
+    monkeypatch.setenv("REPORTS_DIR", str(tmp_path))
+    client, _ = api
+    base = "/api/v1/plugins/agents"
+    bad = client.post(f"{base}/sessions", json={"prompt": "x", "contour": "dev", "images": ["data:image/png;base64,QUJD"]})
+    assert bad.status_code == 422 and "не відповідає типу" in bad.json()["detail"]
+    assert client.post(f"{base}/sessions", json={"prompt": "x", "contour": "dev", "images": ["data:image/svg+xml;base64,QUJD"]}).status_code == 422
+    session = client.post(f"{base}/sessions", json={"contour": "dev", "mode": "default",
+                                                    "images": [{"name": "знімок.png", "data": f"data:image/png;base64,{PNG_1PX}"}]}).json()
+    assert session["title"] == "Картинка"
+    detail = client.get(f"{base}/sessions/{session['id']}").json()
+    user = next(event for event in detail["events"] if event["kind"] == "user")
+    image = user["data"]["images"][0]
+    assert image["name"] == "знімок.png" and image["media_type"] == "image/png" and image["size"] == 70
+    served = client.get(f"{base}/sessions/{session['id']}/images/{image['id']}")
+    assert served.status_code == 200 and served.headers["content-type"] == "image/png" and served.content[:4] == b"\x89PNG"
+    assert client.get(f"{base}/sessions/{session['id']}/images/{'0' * 32}").status_code == 404
+    claimed = client.post(f"{base}/runner/claim").json()
+    assert claimed["session_id"] == session["id"]
+    assert claimed["images"] == [{"id": image["id"], "name": "знімок.png", "media_type": "image/png", "data": PNG_1PX}]

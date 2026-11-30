@@ -27,15 +27,32 @@ from aftertime_agents.rules import auto_allowed, denied, describe
 from aftertime_agents.translate import events_of, finish_of, now, scrub
 
 FLUSH_EVERY = 1.0
+REJECTED = re.compile(r"HTTP (4\d\d|500) ")  # 0.9.0: Aftertime answered and refused (not an outage: 502/503/504, no connection)
+REJECTED_TRIES = 3
+
+
+def nul_free(data: Any) -> Any:
+    """0.9.0: \\u0000 (a tool result that read a binary file) replaced - PostgreSQL text and JSONB reject it."""
+    if isinstance(data, str):
+        return data.replace("\x00", "�") if "\x00" in data else data
+    if isinstance(data, dict):
+        return {nul_free(key) if isinstance(key, str) else key: nul_free(value) for key, value in data.items()}
+    if isinstance(data, list):
+        return [nul_free(item) for item in data]
+    return data
 POLL_APPROVAL = 1.5
 FINISH_PATIENCE = 3600.0  # 0.6.0: how long the end of a turn waits for Aftertime (an update, a restart)
 HELLO_EVERY = 20.0
 IDLE_POLL = 3.0
 MODES = ("plan", "default", "acceptEdits")
 # Background work of a turn (Aftertime 1.14.1). A result ends one answer of Claude Code, not the turn: agents it started
-# in the background go on, and the completion of each wakes the session for one more answer. Only agent tasks are
-# waited for (as in the SDK: a background shell may never finish).
-WAITED_TASK_TYPES = {"local_agent", "local_workflow"}
+# in the background go on, and the completion of each wakes the session for one more answer.
+# 0.9.1 (#26088, 30.11): background shells too (Bash with run_in_background). The agent said «чекаю на результат», the
+# turn ended as «Готово» and the result was lost with the live client. Checked 30.11 on the real SDK: a finished
+# background Bash wakes Claude Code for one more answer (origin task-notification). A shell that never ends (a server,
+# tail -f) is bounded by WAIT_RUNNING_S of silence, then the turn closes with a notice; «Зупинити» ends it at once.
+WAITED_TASK_TYPES = {"local_agent", "local_workflow", "local_bash"}
+SHELL_TASK_TYPES = {"local_bash"}
 TERMINAL_TASK_STATUSES = {"completed", "failed", "stopped", "killed"}
 WAIT_RUNNING_S = 1800.0  # silence while background agents run (their progress messages reset it)
 WAIT_ANSWER_S = 120.0  # silence after the last agent finished, while the answer to it is owed
@@ -64,7 +81,9 @@ class BackgroundTasks:
         name = type(message).__name__
         task_id = getattr(message, "task_id", None)
         if name == "TaskStartedMessage" and getattr(message, "task_type", None) in WAITED_TASK_TYPES:
-            self.running[task_id] = str(getattr(message, "description", "") or "")
+            description = str(getattr(message, "description", "") or "") or str(task_id)
+            shell = getattr(message, "task_type", None) in SHELL_TASK_TYPES
+            self.running[task_id] = f"команда «{description}»" if shell else description
         elif name in ("TaskNotificationMessage", "TaskUpdatedMessage") and task_id in self.running:
             status = getattr(message, "status", None) or (getattr(message, "patch", None) or {}).get("status")
             if status in TERMINAL_TASK_STATUSES:
@@ -178,6 +197,57 @@ def scripts_of(tool_input: Any, cwd: str | None) -> dict[str, str]:
     return found
 
 
+def save_files(files: list[dict[str, Any]] | None, work_dir: str | None) -> list[str]:
+    """0.8.0: copies of the files of the task (attachments of the Bitrix24 task) in ``<task folder>/attachments``; a file
+    already there with the same size is not rewritten (the agent may have it open). Returns the paths written now."""
+    if not files or not work_dir:
+        return []
+    import base64  # noqa: PLC0415
+    folder = Path(work_dir) / "attachments"
+    folder.mkdir(parents=True, exist_ok=True)
+    written = []
+    for item in files:
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", str(item.get("name") or "")).strip(" .")[:120] or "file"
+        target = folder / name
+        data = base64.b64decode(str(item.get("data") or ""))
+        if target.exists() and target.stat().st_size == len(data):
+            continue
+        target.write_bytes(data)
+        written.append(str(target))
+    return written
+
+
+def save_images(images: list[dict[str, Any]] | None, work_dir: str | None) -> list[str]:
+    """0.7.0: copies of the pictures of the message in ``<task folder>/images`` - the agent can name, open or attach
+    the file (Claude Code sees the picture itself from the image block); nothing is written without a folder."""
+    if not images or not work_dir:
+        return []
+    import base64  # noqa: PLC0415
+    folder = Path(work_dir) / "images"
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for item in images:
+        name = re.sub(r"[^\w.() -]+", "_", str(item.get("name") or "image"))[:80].strip() or "image"
+        if "." not in name:
+            name += ".png"
+        target = folder / f"{str(item.get('id') or '')[:8]}-{name}"
+        target.write_bytes(base64.b64decode(str(item.get("data") or "")))
+        paths.append(str(target))
+    return paths
+
+
+def prompt_content(prompt: str, images: list[dict[str, Any]] | None, paths: list[str]) -> list[dict[str, Any]]:
+    """The content of the user message: the text (with where the copies lie) and an image block per picture."""
+    text = prompt or ""
+    if paths:
+        text = (text + "\n\n" if text else "") + "Вкладені картинки (копії в теці задачі):\n" + "\n".join(f"- {one}" for one in paths)
+    content: list[dict[str, Any]] = [{"type": "text", "text": text or "(картинка без тексту)"}]
+    for item in images or []:
+        content.append({"type": "image", "source": {"type": "base64", "media_type": item.get("media_type") or "image/png",
+                                                    "data": item.get("data") or ""}})
+    return content
+
+
 class Turn:
     def __init__(self, api: Any, spec: dict[str, Any], sdk: Any, echo: Callable[[dict], None]) -> None:
         self.api = api
@@ -188,6 +258,7 @@ class Turn:
         self.profile = spec.get("profile") or {}
         self.buffer: list[dict[str, Any]] = []
         self.unsent = False
+        self.rejected = 0  # 0.9.0: tries of a batch Aftertime answered with 4xx/500
         self.sdk_session: str | None = None
         self.stop = False
         self.client: Any = None
@@ -211,21 +282,50 @@ class Turn:
         self.buffer.append({"kind": kind, "at": now(), "data": data})
 
     async def flush(self) -> None:
-        events, self.buffer = self.buffer, []
+        events, self.buffer = [nul_free(event) for event in self.buffer], []  # 0.9.0: PostgreSQL rejects \u0000
         try:
             answer = await asyncio.to_thread(self.api.call, "POST", f"/runner/turns/{self.id}/events",
                                              {"events": events, "sdk_session_id": self.sdk_session})
         except OSError as error:
+            if REJECTED.match(str(error)) and events:
+                # 0.9.0: an answer of Aftertime itself (4xx, 500), not an outage: the same batch would fail for ever and
+                # the turn would never learn it is stopped (26088, 30.11) - after a few tries events go one by one
+                self.rejected += 1
+                if self.rejected >= REJECTED_TRIES:
+                    self.rejected = 0
+                    await self.flush_apart(events)
+                    return
             self.buffer = events + self.buffer
             if not self.unsent:  # 0.6.0: once per outage, not every second while Aftertime is updated
                 self.echo({"type": "error", "turn": self.id, "message": f"події не передано, зберігаю до відновлення Aftertime: {error}"})
             self.unsent = True
             return
+        self.rejected = 0
         if self.unsent:
             self.echo({"type": "info", "turn": self.id, "message": f"Aftertime доступний, передано подій: {len(events)}"})
             self.unsent = False
         if (answer or {}).get("stop") and not self.stop:
             await self.interrupt("Зупинено в Aftertime")
+
+    async def flush_apart(self, events: list[dict[str, Any]]) -> None:
+        """0.9.0: a batch Aftertime rejects - each event on its own; one it rejects again becomes a short notice."""
+        for index, event in enumerate(events):
+            try:
+                answer = await asyncio.to_thread(self.api.call, "POST", f"/runner/turns/{self.id}/events",
+                                                 {"events": [event], "sdk_session_id": self.sdk_session})
+            except OSError as error:
+                if not REJECTED.match(str(error)):  # Aftertime went away meanwhile: the rest waits in the buffer
+                    self.buffer = events[index:] + self.buffer
+                    return
+                self.echo({"type": "error", "turn": self.id, "message": f"подію {event.get('kind')} не прийнято, замінено приміткою: {error}"})
+                note = {"kind": "notice", "at": event.get("at") or now(),
+                        "data": {"text": f"Подію «{event.get('kind')}» Aftertime не прийняв: {str(error)[:300]}"}}
+                try:
+                    answer = await asyncio.to_thread(self.api.call, "POST", f"/runner/turns/{self.id}/events", {"events": [note]})
+                except OSError:
+                    continue
+            if (answer or {}).get("stop") and not self.stop:
+                await self.interrupt("Зупинено в Aftertime")
 
     async def interrupt(self, why: str) -> None:
         self.stop = True
@@ -425,8 +525,8 @@ class Turn:
                     waiting = True
                     continue
                 if not waiting or tasks.running:
-                    what = (f"фонових підагентів: {len(tasks.running)} ({', '.join(tasks.running.values())})" if tasks.running
-                            else "відповіді на завершені підагенти")
+                    what = (f"фонових завдань: {len(tasks.running)} ({', '.join(tasks.running.values())})" if tasks.running
+                            else "відповіді на завершені фонові завдання")
                     self.emit("notice", {"text": f"Агент відповів, хід триває: чекаю {what}"})
                 waiting = True
         finally:
@@ -452,8 +552,32 @@ class Turn:
 
     async def converse(self, client: Any) -> None:
         self.client = client
-        await client.query(self.spec.get("prompt") or "")
+        images = self.spec.get("images") or []
+        if images:  # 0.7.0: pictures pasted into the message go to Claude Code as image blocks
+            try:
+                paths = save_images(images, self.spec.get("work_dir"))
+            except (OSError, ValueError) as problem:
+                paths = []
+                self.echo({"type": "error", "turn": self.id, "message": f"копії картинок: {problem}"})
+            content = prompt_content(self.spec.get("prompt") or "", images, paths)
+
+            async def message() -> Any:
+                yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+            self.emit("notice", {"text": f"Картинок у повідомленні: {len(images)}" + (f" (копії - {Path(paths[0]).parent})" if paths else "")})
+            await client.query(message())
+        else:
+            await client.query(self.spec.get("prompt") or "")
         await self.receive(client)
+
+    def keep_files(self) -> None:
+        """0.8.0: the files of the task (spec ``files``) into the task folder; the agent learns their paths from the system prompt."""
+        try:
+            written = save_files(self.spec.get("files"), self.spec.get("work_dir"))
+        except (OSError, ValueError) as problem:
+            self.echo({"type": "error", "turn": self.id, "message": f"вкладення задачі: {problem}"})
+            return
+        if written:
+            self.emit("notice", {"text": f"Вкладення задачі збережено в теці задачі: {len(written)} ({Path(written[0]).parent})"})
 
     async def run(self, live: Any = None) -> dict[str, Any]:
         """The turn with its own client, or on the live client of its session (``live``, run inside that session's
@@ -466,6 +590,7 @@ class Turn:
                 os.makedirs(self.spec["work_dir"], exist_ok=True)
             except OSError as problem:
                 self.echo({"type": "error", "turn": self.id, "message": f"тека задачі {self.spec['work_dir']}: {problem}"})
+        self.keep_files()
         flusher = asyncio.create_task(self.flush_loop())
         error = None
         try:
@@ -684,7 +809,18 @@ class CommandTurn:
 
     async def run(self) -> dict[str, Any]:
         conn = self.spec.get("connection") or {}
-        values = {"prompt": self.spec.get("prompt") or "", "model": self.spec.get("model") or "", "cwd": self.spec.get("cwd") or ""}
+        prompt = self.spec.get("prompt") or ""
+        try:  # 0.8.0: the files of the task, as for Claude Code
+            save_files(self.spec.get("files"), self.spec.get("work_dir"))
+        except (OSError, ValueError) as problem:
+            self.echo({"type": "error", "turn": self.id, "message": f"вкладення задачі: {problem}"})
+        try:  # 0.7.0: another CLI gets no image blocks - only the paths of the copies in the task folder
+            paths = save_images(self.spec.get("images"), self.spec.get("work_dir"))
+        except (OSError, ValueError):
+            paths = []
+        if paths:
+            prompt = (prompt + "\n\n" if prompt else "") + "Вкладені картинки: " + ", ".join(paths)
+        values = {"prompt": prompt, "model": self.spec.get("model") or "", "cwd": self.spec.get("cwd") or ""}
         args = [part.replace("{prompt}", values["prompt"]).replace("{model}", values["model"]).replace("{cwd}", values["cwd"])
                 for part in conn.get("command") or []]
         args = [part for part in args if part != ""]
