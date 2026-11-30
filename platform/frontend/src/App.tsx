@@ -1,3 +1,4 @@
+import { UpdateNotice } from "./UpdateNotice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Background,
@@ -681,6 +682,7 @@ export default function App() {
     return <div className="loading">MODEL LAB · завантаження… {error}</div>;
   return (
     <main className={`app-shell ${testing || processOnly || devMode ? "reports-shell" : ""} with-app-tabs ${activeTab ? "on-tab-page" : ""}`}>
+      <UpdateNotice />
       <header className="topbar">
         <div className="brand">
           <i />

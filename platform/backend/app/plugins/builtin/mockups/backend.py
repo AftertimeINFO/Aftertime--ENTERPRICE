@@ -155,7 +155,7 @@ def agent_markdown(row, settings: dict[str, Any]) -> str:
         for form, source in zip(compiled["forms"], parsed.get("forms") or []):
             lines += ["", f"## Форма «{form['title']}» ({form['id']})", ""]
             lines.append(f"Реальна форма: `{form['source']}` (база імпортована з EDT)" if form.get("source") else "Нова форма (бази в EDT немає)")
-            steps = spec.plan(source)
+            steps = spec.plan(source, form)
             if steps:
                 lines += ["", "### Що реалізувати", ""] + [f"{index}. {step}" for index, step in enumerate(steps, 1)]
             lines += ["", "### Очікувана форма (позначки: [+ нове], [~ змінене], [- прибрати], [> перенесене])", "", "```text"]

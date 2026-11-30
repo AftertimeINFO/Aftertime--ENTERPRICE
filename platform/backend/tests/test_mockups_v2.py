@@ -257,3 +257,35 @@ def test_layout_from_form_file(tmp_path):
     items = [{"name": "Кнопки", "children": [{"name": "ВыдачаВПрокат"}, {"name": "Нове"}]}]
     assert edt.apply_layout(items, layout) == 2 and items[0]["children"][0]["layout"]["width"] == 20 and "layout" not in items[0]["children"][1]
     assert edt.form_path("/s", "CommonForm.Ф").replace("\\", "/") == "/s/CommonForms/Ф/Form.form"
+
+
+def test_new_element_takes_the_size_of_its_neighbours_and_mock_adds_layout():
+    """0.4.1: «Склад» added among the 2-line stretched buttons of the РМОП is the same size; the mock layer adds the color
+    the code of the form sets; the plan names the EDT properties."""
+    base = {"title": "РМОП", "items": [
+        {"name": "Активация1", "kind": "group", "grouping": "alwaysHorizontal", "children": [
+            {"name": "АктивироватьСтол4", "kind": "button", "layout": {"height": 2, "stretch": True, "disabled": True, "backColor": "#ccffcc"}},
+            {"name": "УказатьЯчейку1", "kind": "button", "layout": {"height": 2, "stretch": True}}]},
+        {"name": "Стол1", "kind": "group", "layout": {"width": 30}, "children": []}]}
+    text = """forms:
+  - id: rmop
+    source: DataProcessor.X.Forms.Y
+    changes:
+      - add: {name: ОткрытьСклад_Стол1, kind: button, title: Склад, command: КомандаСкладСтол1}
+        to: Активация1
+      - add: {name: Свій, kind: button, title: Свій, layout: {height: 1}}
+        to: Активация1
+    mock:
+      Стол1: {layout: {backColor: '#ccffcc'}}
+"""
+    compiled = spec.compile_spec(text, {"DataProcessor.X.Forms.Y": base})
+    assert compiled["problems"] == []
+    group = compiled["forms"][0]["children"][0]
+    added = next(item for item in group["children"] if item["name"] == "ОткрытьСклад_Стол1")
+    assert added["layout"] == {"height": 2, "stretch": True, "inherited": "АктивироватьСтол4"}  # size only, not color/availability
+    assert next(item for item in group["children"] if item["name"] == "Свій")["layout"] == {"height": 1}
+    assert compiled["forms"][0]["children"][1]["layout"] == {"width": 30, "backColor": "#ccffcc"}
+    parsed, _ = spec.load(text)
+    steps = spec.plan(parsed["forms"][0], compiled["forms"][0])
+    assert "Высота 2, РастягиватьПоГоризонтали = Истина (як «АктивироватьСтол4»)" in steps[0]
+

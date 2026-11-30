@@ -632,3 +632,7 @@ span.run-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .c4-hint { position: absolute; left: 10px; bottom: 8px; font-size: 11px; pointer-events: none; text-shadow: 0 1px 2px #000; }
 .c4-diagram.full { padding: 10px; background: #07110e; }
 .c4-diagram.full .c4-window { height: calc(100vh - 70px); }
+
+/* 1.28.0: a new build of Aftertime is out - this tab still has the old one */
+.update-notice { position: fixed; z-index: 60; left: 50%; top: 8px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-radius: 8px; background: #1e3a2f; border: 1px solid var(--signal, #b8f35b); color: #e8f5e0; box-shadow: 0 4px 16px rgba(0,0,0,.4); font-size: 13px; }
+.update-notice button { padding: 3px 10px; }

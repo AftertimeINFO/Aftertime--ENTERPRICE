@@ -217,14 +217,57 @@ def expected_form(form: dict[str, Any], base: dict[str, Any] | None) -> tuple[di
             if node.get("_mark") == "base":
                 node["_mark"] = "moved"
             _place(root, node, op, _index(root["children"]), problems, label)
+    inherit_layout(root["children"])
     for name, patch in (form.get("mock") or {}).items():
         target = _index(root["children"]).get(name)
         if not target:
             problems.append(f"{form.get('id')}.mock: елемента «{name}» немає у формі")
             continue
         if isinstance(patch, dict):
-            target[0].update({key: value for key, value in patch.items() if key not in ("name", "kind", "children")})
+            target[0].update({key: value for key, value in patch.items() if key not in ("name", "kind", "children", "layout")})
+            if isinstance(patch.get("layout"), dict):  # 0.4.1: what the code of the form sets (color, visibility) adds to the .form
+                target[0]["layout"] = {**(target[0].get("layout") or {}), **patch["layout"]}
     return {"id": form.get("id"), "title": title, "source": form.get("source"), "children": root["children"]}, problems
+
+
+SIZE_KEYS = ("height", "stretch", "width", "titleLocation", "representation")
+
+
+def inherit_layout(items: list[dict[str, Any]]) -> None:
+    """0.4.1: an element the task adds takes the size of its neighbours of the same kind in the real form (the buttons of
+    a group of the РМОП are 2 lines high and stretched - a new button «Склад» there must be the same); ``layout.inherited``
+    names the neighbour. An element with its own ``layout`` keeps it."""
+    for item in items:
+        children = item.get("children") or []
+        for child in children:
+            if child.get("_mark") != "added" or child.get("layout"):
+                continue
+            like = next((other for other in children if other is not child and other.get("_mark") != "added"
+                         and other.get("kind") == child.get("kind") and (other.get("field") == child.get("field"))
+                         and any(key in (other.get("layout") or {}) for key in SIZE_KEYS)), None)
+            if like:
+                child["layout"] = {key: like["layout"][key] for key in SIZE_KEYS if key in like["layout"]}
+                child["layout"]["inherited"] = like.get("name")
+        inherit_layout(children)
+
+
+def layout_note(layout: dict[str, Any] | None) -> str:
+    """The size of an element in the words of the EDT properties (for the plan of the implementation)."""
+    lay = layout or {}
+    parts = []
+    if lay.get("height"):
+        parts.append(f"Высота {lay['height']}")
+    if lay.get("width"):
+        parts.append(f"Ширина {lay['width']}")
+    if lay.get("stretch"):
+        parts.append("РастягиватьПоГоризонтали = Истина")
+    if lay.get("titleLocation"):
+        parts.append(f"ПоложениеЗаголовка {lay['titleLocation']}")
+    if lay.get("representation"):
+        parts.append(f"Отображение {lay['representation']}")
+    if not parts:
+        return ""
+    return f"; розмір {', '.join(parts)}" + (f" (як «{lay['inherited']}»)" if lay.get("inherited") else "")
 
 
 def compile_spec(text: str, bases: dict[str, Any]) -> dict[str, Any]:
@@ -328,8 +371,9 @@ def outline(items: list[dict[str, Any]], depth: int = 0, limit: int = 400) -> li
     return lines
 
 
-def plan(form: dict[str, Any]) -> list[str]:
-    """The changes of a form as steps of the implementation in EDT."""
+def plan(form: dict[str, Any], expected: dict[str, Any] | None = None) -> list[str]:
+    """The changes of a form as steps of the implementation in EDT; with the compiled form - the size of new elements too."""
+    names = _index((expected or {}).get("children") or [])
     steps = []
     for op in form.get("changes") or []:
         if not isinstance(op, dict):
@@ -339,7 +383,8 @@ def plan(form: dict[str, Any]) -> list[str]:
         if "add" in op:
             node = op["add"]
             steps.append(f"Додати {node.get('kind', 'елемент')} «{node.get('name')}»{(' (' + node['title'] + ')') if node.get('title') else ''}{place}"
-                         + (f", команда {node['command']}" if node.get("command") else "") + (f", дані {node['dataPath']}" if node.get("dataPath") else ""))
+                         + (f", команда {node['command']}" if node.get("command") else "") + (f", дані {node['dataPath']}" if node.get("dataPath") else "")
+                         + layout_note((names.get(node.get("name")) or [{}])[0].get("layout")))
         elif "modify" in op:
             steps.append(f"Змінити «{op['modify']}»: " + ", ".join(f"{key} = {value!r}" for key, value in (op.get("set") or {}).items()))
         elif "remove" in op:
