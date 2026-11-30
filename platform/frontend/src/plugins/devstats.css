@@ -112,4 +112,4 @@
 .person-picker-all.small { width: 20px; height: 20px; font-size: 12px; }
 .manager-picker-actions { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 6px 4px; font-size: 12px; color: var(--muted); }
 .manager-picker .person-picker-pop { width: 380px; }
-.manager-picker .person-picker-pop li input[type="checkbox"] { flex: none; margin: 0; accent-color: var(--signal); }
+.manager-picker .person-picker-pop li input[type="checkbox"] { flex: none; width: 14px; height: 14px; margin: 0; padding: 0; border: 0; accent-color: var(--signal); pointer-events: none; }
