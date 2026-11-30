@@ -61,6 +61,11 @@ export function AgentSessionsView({ plugin, get, onError, openView, openTab, sta
   useEffect(() => {
     if (state?.task_id) { setTaskFilter(String(state.task_id)); setCreating(true); setSelected(null); }
   }, [state?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 1.29.0: the settings of a new agent open in a tab of their own (the task of the search, if any); without tabs - here
+  const startNew = () => {
+    if (openTab) openTab({ kind: "agent-new", taskId: taskFilter.trim() || undefined });
+    else { setCreating(true); setSelected(null); }
+  };
 
   return <div className="plugin-view agents-view agents-fill">
     <div className="agents-layout">
@@ -68,7 +73,7 @@ export function AgentSessionsView({ plugin, get, onError, openView, openTab, sta
         <div className="agents-list-tools">
           <input type="search" placeholder="Пошук за № задачі" aria-label="Номер задачі" value={taskFilter}
             onChange={(event) => setTaskFilter(event.target.value.replace(/\D/g, ""))} />
-          <button className="primary" onClick={() => { setCreating(true); setSelected(null); }} title="Нова сесія агента">+ Нова</button>
+          <button className="primary" onClick={startNew} title="Нова сесія агента (налаштування - в окремій вкладці)">+ Нова</button>
         </div>
         <div className="agents-segment" role="tablist" aria-label="Які сесії показувати">
           <button role="tab" aria-selected={!showArchived} className={!showArchived ? "active" : ""} onClick={() => setShowArchived(false)}>Активні</button>
@@ -110,7 +115,7 @@ export function AgentSessionsView({ plugin, get, onError, openView, openTab, sta
             : <div className="agents-empty">
                 <h3>Агенти ШІ по задачах</h3>
                 <p>Оберіть сесію ліворуч або почніть нову. Агент працює над однією задачею в одному контурі; кожну дію, що змінює систему, ви схвалюєте тут.</p>
-                <button className="primary" onClick={() => setCreating(true)}>+ Нова сесія</button>
+                <button className="primary" onClick={startNew}>+ Нова сесія</button>
               </div>}
       </section>
     </div>
@@ -205,6 +210,30 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
       <button className="primary" disabled={busy || !prompt.trim() || !usable.length} type="submit">{busy ? "Створення…" : "Запустити агента"}</button>
     </div>
   </form>;
+}
+
+/** 1.29.0: the settings of a new agent in a tab of the application; «Запустити агента» turns it into the session tab. */
+export function NewAgentTab({ taskId, taskTitle, onError, onCreated, onCancel }: {
+  taskId?: string; taskTitle?: string; onError: (message: string) => void; onCreated: (session: Row) => void; onCancel: () => void;
+}) {
+  const send = useMemo(() => pluginSend("agents"), []);
+  const get = useMemo(() => pluginGet("agents"), []);
+  const [contours, setContours] = useState<Row[]>([]);
+  const [connections, setConnections] = useState<Row | null>(null);
+  const [title, setTitle] = useState(taskTitle || "");
+  useEffect(() => {
+    get<Row[]>("/contours").then(setContours).catch((error) => onError(String(error.message || error)));
+    get<Row>("/connections").then(setConnections).catch((error) => onError(String(error.message || error)));
+  }, [get, onError]);
+  useEffect(() => { // a task opened without its name (search, a restored tab) takes the name from Bitrix24
+    if (!taskId || taskTitle) return;
+    pluginGet("devportal")<Row>(`/tasks/${taskId}`).then((task) => setTitle(String(task.name || task.title || ""))).catch(() => undefined);
+  }, [taskId, taskTitle]);
+  return <div className="plugin-view agents-view agents-fill agents-new-tab">
+    {connections
+      ? <NewSession send={send} contours={contours} connections={connections} task={taskId || ""} title={title} onCreated={onCreated} onCancel={onCancel} onError={onError} />
+      : <p className="plugin-note">Завантаження…</p>}
+  </div>;
 }
 
 /** An agent session in a tab of the application (1.15.1): the same task window, the whole tab for it. */

@@ -17,6 +17,11 @@ export const pluginsApi = {
   saveSettings: (id: string, values: Row) => request<PluginInfo>(`/plugins/${encodeURIComponent(id)}/settings`, json("PUT", { values })),
 };
 
+/** A tab of the application a plugin can open: an agent session, or the settings of a new agent (1.29.0). */
+export type PluginTab =
+  | { kind: "agent"; sessionId: string; title: string }
+  | { kind: "agent-new"; taskId?: string; title?: string };
+
 /** What a plugin view gets (like ``this.app`` of an Obsidian plugin): its API, its settings and the error line. */
 export type PluginViewProps = {
   plugin: PluginInfo;
@@ -30,7 +35,8 @@ export type PluginViewProps = {
   /** 1.12.0: opens a view of another plugin (e.g. «Агенти» from a task); an error line when that plugin is off. */
   openPlugin?: (pluginId: string, viewId: string, state?: Row) => void;
   /** 1.15.1: opens an object of the plugin in a tab of the application (an agent session). */
-  openTab?: (tab: { kind: "agent"; sessionId: string; title: string }) => void;
+  /** 1.29.0: `agent-new` - the settings of a new agent (for a task or without one) in a tab of their own. */
+  openTab?: (tab: PluginTab) => void;
 };
 
 export function pluginGet(id: string) {

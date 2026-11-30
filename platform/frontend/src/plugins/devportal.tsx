@@ -64,6 +64,8 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
   const openAgent = (task: Row) => {
     const own = agents.get(Number(task.id));
     if (own?.length && openTab) openTab({ kind: "agent", sessionId: String(own[0].id), title: `#${task.id} ${own[0].title || task.name}` });
+    // 1.29.0: a task without an agent - the settings of the new agent in a tab of their own, the list stays
+    else if (openTab) openTab({ kind: "agent-new", taskId: String(task.id), title: task.name });
     else openPlugin?.("agents", "sessions", { task_id: task.id, title: task.name });
   };
   const agentButton = (task: Row) => {

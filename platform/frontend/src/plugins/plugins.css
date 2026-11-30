@@ -216,6 +216,9 @@
 .agent-task-body .plugin-note { margin: 8px 0 0; }
 .agents-tab-page { height: 100%; box-sizing: border-box; padding: 12px 16px; }
 .app-tab-page:has(> .agents-tab-page) { overflow: hidden; }
+/* 1.29.0: the settings of a new agent in a tab of their own */
+.agents-new-tab { height: 100%; box-sizing: border-box; padding: 12px 16px; display: flex; flex-direction: column; }
+.app-tab-page:has(> .agents-new-tab) { overflow: hidden; }
 /* 1.18.0: the task of the agent tab on the right - the same card as in «Задачі» */
 .agents-tab-page.with-task, .agents-tab-page.task-hidden { display: grid; gap: 12px; flex-direction: unset; }
 .agents-tab-page.with-task { grid-template-columns: minmax(0, 1fr) minmax(280px, 32%); }

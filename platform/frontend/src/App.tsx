@@ -19,7 +19,7 @@ import "@xyflow/react/dist/style.css";
 import { api, storedEnvironment, storeEnvironment, type PortContract, type Row, type Workspace } from "./api";
 import { BpmnCollaboration, BpmnEditor } from "./BpmnEditor";
 import { processCatalog, processIdOf } from "./testBindings";
-import { AppTabsBar, MAIN_TAB, ProcessTabPage, loadTabs, saveTabs, type AppTab } from "./AppTabs";
+import { AppTabsBar, MAIN_TAB, ProcessTabPage, loadTabs, newAgentKey, newAgentTitle, saveTabs, type AppTab } from "./AppTabs";
 import { defaultProcess, hasSystemModel, inPack, readStoredPack, selectablePacks, storePack } from "./packs";
 import { ResultsView } from "./ResultsView";
 import { TestsView } from "./TestsView";
@@ -61,7 +61,8 @@ import { ApiTestsView } from "./ApiTestsView";
 import { EnvironmentsView } from "./EnvironmentsView";
 import { GitlabBadge, PipelinesView } from "./PipelinesView";
 import { DevSection } from "./plugins/DevSection";
-import { AgentSessionTab } from "./plugins/agents";
+import { AgentSessionTab, NewAgentTab } from "./plugins/agents";
+import type { PluginTab } from "./plugins/pluginApi";
 import type { AgentMark } from "./plugins/devTasks";
 import { timelineViewport, type TimelineScale } from "./timelineViewport";
 
@@ -598,6 +599,16 @@ export default function App() {
     tabs: current.tabs.some((item) => item.key === tab.key) ? current.tabs : [...current.tabs, tab],
     active: tab.key,
   }));
+  // 1.29.0: a tab asked by a plugin - an agent session, or the settings of a new agent
+  const openPluginTab = (tab: PluginTab) => openTab(tab.kind === "agent"
+    ? { key: `agent:${tab.sessionId}`, kind: "agent", title: tab.title, sessionId: tab.sessionId }
+    : { key: newAgentKey(tab.taskId), kind: "agent-new", title: newAgentTitle(tab.taskId), taskId: tab.taskId, taskTitle: tab.title });
+  /** The tab of a new agent becomes the tab of its session in the same place (1.29.0). */
+  const replaceTab = (key: string, tab: AppTab) => setAppTabs((current) => {
+    const rest = current.tabs.filter((item) => item.key !== tab.key);
+    const index = rest.findIndex((item) => item.key === key);
+    return { tabs: index < 0 ? [...rest, tab] : rest.map((item, at) => at === index ? tab : item), active: tab.key };
+  });
   const renameTab = (key: string, title: string) => setAppTabs((current) => ({
     ...current, tabs: current.tabs.map((item) => item.key === key ? { ...item, title } : item),
   }));
@@ -890,7 +901,11 @@ export default function App() {
       {appTabs.tabs.map((tab) => <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
         <ErrorBoundary key={tab.key}>{tab.kind === "agent"
           ? <AgentSessionTab sessionId={tab.sessionId} onError={setError} onTitle={(title) => renameTab(tab.key, title)} onMark={(mark) => markTab(tab.key, mark)}
-              onOpenTab={(next) => openTab({ key: `agent:${next.sessionId}`, kind: "agent", title: next.title, sessionId: next.sessionId })} />
+              onOpenTab={openPluginTab} />
+          : tab.kind === "agent-new"
+          ? <NewAgentTab taskId={tab.taskId} taskTitle={tab.taskTitle} onError={setError} onCancel={() => closeTab(tab.key)}
+              onCreated={(session) => replaceTab(tab.key, { key: `agent:${session.id}`, kind: "agent", sessionId: String(session.id),
+                title: session.task_id ? `#${session.task_id} ${session.title || ""}`.trim() : session.title || "Агент" })} />
           : tab.kind === "test"
           ? <TestsView single selectedId={tab.testId} tab={null} onSelect={() => {}} onTab={() => {}} onOpenProcess={openProcess}
               onOpenLaunch={(launchId) => { setReportLaunchId(launchId); activateTab(MAIN_TAB); go("results", { tab: "reports" }); }}
@@ -903,8 +918,7 @@ export default function App() {
       </section>)}
       <div className="main-tab-page" hidden={!!activeTab}>
       <section className={`workbench ${fullPage ? "participant-workbench" : ""} ${processOnly && mode === "process" ? "process-only" : ""}`}>
-        {mode === "dev" ? <ErrorBoundary key="dev"><DevSection onError={setError}
-          onOpenTab={(tab) => openTab({ key: `agent:${tab.sessionId}`, kind: "agent", title: tab.title, sessionId: tab.sessionId })} /></ErrorBoundary>
+        {mode === "dev" ? <ErrorBoundary key="dev"><DevSection onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
         : mode === "api" ? <ErrorBoundary key="api"><ApiTestsView environment={environmentId} onOpenTest={openTestTab} onError={setError} /></ErrorBoundary>
         : mode === "pipelines" ? <ErrorBoundary key="pipelines"><PipelinesView onError={setError} /></ErrorBoundary>
         : mode === "contours" ? <ErrorBoundary key="contours"><EnvironmentsView environment={environmentId}

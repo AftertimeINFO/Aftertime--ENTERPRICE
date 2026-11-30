@@ -16,7 +16,14 @@ export type AppTab =
   | { key: string; kind: "replay"; title: string; versionId: string; runId: string }
   /** 1.15.1: an agent session of the plugin «Агенти ШІ» in a tab of its own. */
   /** 1.19.0: `mark` - the agent icon of the tab (blue / falling digits while it works / red while it waits for a person). */
-  | { key: string; kind: "agent"; title: string; sessionId: string; mark?: AgentMark };
+  | { key: string; kind: "agent"; title: string; sessionId: string; mark?: AgentMark }
+  /** 1.29.0: the settings of a new agent (task, contour, model, the first message) in a tab of their own;
+   * once started, the tab becomes the tab of the session. */
+  | { key: string; kind: "agent-new"; title: string; taskId?: string; taskTitle?: string };
+
+/** 1.29.0: the key of a new agent's tab - one per task (a second click shows the same tab), one without a task. */
+export const newAgentKey = (taskId?: string) => `agent-new:${taskId || "-"}`;
+export const newAgentTitle = (taskId?: string) => taskId ? `Новий агент #${taskId}` : "Новий агент";
 
 export const MAIN_TAB = "main";
 const STORE = "aftertime.app-tabs";
@@ -25,7 +32,7 @@ export function loadTabs(): { tabs: AppTab[]; active: string } {
   try {
     const stored = JSON.parse(window.localStorage.getItem(STORE) || "null");
     if (stored && Array.isArray(stored.tabs)) {
-      const tabs = stored.tabs.filter((tab: Row) => tab && typeof tab.key === "string" && ["test", "process", "replay", "agent"].includes(tab.kind)) as AppTab[];
+      const tabs = stored.tabs.filter((tab: Row) => tab && typeof tab.key === "string" && ["test", "process", "replay", "agent", "agent-new"].includes(tab.kind)) as AppTab[];
       return { tabs, active: tabs.some((tab) => tab.key === stored.active) ? stored.active : MAIN_TAB };
     }
   } catch { /* no storage in this browser: start with the section only */ }
@@ -44,7 +51,7 @@ type BarProps = {
   onClose: (key: string) => void;
 };
 
-const ICON: Record<AppTab["kind"], string> = { test: "▤", process: "◇", replay: "▶", agent: "✦" };
+const ICON: Record<AppTab["kind"], string> = { test: "▤", process: "◇", replay: "▶", agent: "✦", "agent-new": "✦" };
 
 /** 1.19.2: the state of an agent tab - its colour, and the same in words for the tooltip and a screen reader. */
 function agentState(tab: AppTab): { css: string; words: string } {
