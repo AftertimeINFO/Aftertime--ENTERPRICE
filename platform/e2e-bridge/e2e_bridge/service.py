@@ -536,7 +536,8 @@ def start_pipelines(aftertime: Aftertime, settings: Settings, echo: Callable[[di
 
     work = settings.pipeline_work_dir or ((settings.jobs_dir or settings.run_root) / "pipelines")
     worker = PipelineWorker(aftertime, settings.pipeline_file, work, echo,
-                            extra_env={"DEV_ROOT": os.environ.get("AFTERTIME_PROJECT_ROOT", "")})
+                            extra_env={"DEV_ROOT": os.environ.get("AFTERTIME_PROJECT_ROOT", ""),
+                                       **settings.auth_values})  # 1.62.0: jobs ask for their own token
     threading.Thread(target=worker.serve, args=(settings.poll_seconds,), daemon=True, name="pipelines").start()
     echo({"type": "pipelines", "file": str(settings.pipeline_file), "work": str(work)})
     return True

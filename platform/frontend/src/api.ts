@@ -39,6 +39,12 @@ export async function request<T>(path: string, init?: RequestInit, timeoutMs = 2
 }
 
 async function finish<T>(response: Response, known?: string): Promise<T> {
+  // 1.62.0: the session ended (AUTH_MODE=required) - back to the sign-in, then to this page
+  if (response.status === 401 && response.headers.get("X-Aftertime-Login") === "required") {
+    const next = window.location.pathname + window.location.search + window.location.hash;
+    window.location.href = `/api/v1/auth/login?${new URLSearchParams({ next })}`;
+    throw new Error("Сеанс входу закінчився: перехід на сторінку входу…");
+  }
   if (!response.ok) {
     const text = known ?? await response.text();
     if (/^\s*<(!doctype|html)/i.test(text)) throw new Error(`Помилка сервера ${response.status} ${response.statusText || ""}`.trim());
@@ -186,6 +192,10 @@ export const api = {
   environment: (id: string) => request<Row>(`/lab/environments/${encodeURIComponent(id)}`),
   createEnvironment: (body: Row) => request<Row>("/lab/environments", json("POST", body)),
   saveEnvironment: (id: string, body: Row) => request<Row>(`/lab/environments/${encodeURIComponent(id)}`, json("PUT", body)),
+  // 1.55.0: modules of the core (switched on per contour in model.modules)
+  modules: () => request<Row[]>("/lab/modules"),
+  // 1.54.0: the halls of a LANState map as nodes; nothing is saved - the answer is the model for the draft
+  importLanstate: (id: string, body: Row) => request<Row>(`/lab/environments/${encodeURIComponent(id)}/import-lanstate`, json("POST", body), 60_000),
   environmentVersions: (id: string) => request<Row[]>(`/lab/environments/${encodeURIComponent(id)}/versions`),
   environmentVersion: (id: string) => request<Row>(`/lab/environment-versions/${id}`),
   // CI/CD pipelines: .gitlab-ci.yml of the stand, local runs by the bridge, GitLab status and sync
@@ -205,8 +215,12 @@ export const api = {
   environmentDslUrl: (id: string) => `${API}/lab/environments/${encodeURIComponent(id)}/c4.dsl`,
   importConfig: (force = false) => request<Row>("/lab/environments/import-config", json("POST", { force })),
   secrets: () => request<Row[]>("/lab/secrets"),
+  // 1.84.0: the types of systems and their parameters («Контури → Типи систем»)
+  systemTypes: () => request<Row>("/lab/c4/system-types"),
+  saveSystemTypes: (body: Row) => request<Row>("/lab/c4/system-types", json("PUT", body)),
   saveSecret: (name: string, value: string, description?: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("PUT", { value, description })),
   deleteSecret: (name: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("DELETE")),
+  secretStore: () => request<Row>("/lab/secret-store"),   // 1.67.0: provider of the values and its state
   apiTemplates: () => request<Row[]>("/lab/api-templates"),
   apiTemplate: (id: string) => request<Row>(`/lab/api-templates/${encodeURIComponent(id)}`),
   validateApiTemplate: (source: string) => request<Row>("/lab/api-templates/validate", json("POST", { source })),

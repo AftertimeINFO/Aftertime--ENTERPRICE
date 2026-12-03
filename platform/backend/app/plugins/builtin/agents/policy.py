@@ -8,7 +8,9 @@ Kinds of rules (a rule applies to a contour: ``*``, a contour id, ``@write`` or 
 - ``command`` - prefixes of a simple shell command, one per line (``git status``, ``cat``; ``*`` is any one word);
 - ``script``  - a regex on the text of a PowerShell script the agent runs (here-strings and comments stripped);
 - ``path``    - globs of the file a call writes (``Edit``/``Write``, a redirect, ``mkdir``);
-- ``regex``   - a regex on the tool name and its input as JSON (for shell calls only ``deny``/``ask``).
+- ``regex``   - a regex on the tool name and its input as JSON (for shell calls only ``deny``/``ask``);
+- ``url``     - (1.63.0) a resource read over HTTP, one per line: ``GET host[:port]/path-glob`` (``GET skihireapi.example/PROD_SKI_HIRE/**``);
+  it decides ``curl``/``Invoke-WebRequest``/``Invoke-RestMethod`` reads (no data, no other method) in Bash and PowerShell.
 Among the rules that match, the highest priority wins, ``deny`` before ``ask`` before ``allow`` at the same priority.
 
 Shell commands are split conservatively, as Codex does: only plain commands joined by ``;``, ``&&``, ``||``, ``|``,
@@ -30,7 +32,7 @@ from typing import Any, Iterable
 DECISIONS = ("allow", "ask", "deny")
 # 1.45.0: «hook» - the request of the agent to run a hook of a task (pattern - ids of hooks, * - any); it only answers a
 # plugin that asks a person (the plugin has checked the call: own session, one command), for every task and session
-KINDS = ("tool", "command", "script", "path", "regex", "hook")
+KINDS = ("tool", "command", "script", "path", "regex", "hook", "url")
 WEIGHT = {"deny": 2, "ask": 1, "allow": 0}
 SHELL_TOOLS = ("Bash",)
 POWERSHELL_TOOLS = ("PowerShell",)
@@ -114,6 +116,10 @@ def validate_rule(rule: dict[str, Any]) -> list[str]:
             re.compile(pattern)
         except re.error as error:
             problems.append(f"Не регулярний вираз «{pattern}»: {error}")
+    if rule.get("kind") == "url":
+        for pattern in patterns:
+            if not URL_RULE.match(pattern):
+                problems.append(f"Ресурс «{pattern}»: формат «GET хост[:порт]/шлях» (шлях - glob, ** - будь-що)")
     if rule.get("kind") == "regex" and rule.get("decision") == "allow" and regex_matches(str(rule.get("tool") or ""), "Bash"):
         problems.append("Правило regex не може дозволяти команди оболонки: дозвіл - правилом command або script")
     tests = rule.get("tests") or {}
@@ -143,6 +149,10 @@ def sample_matches(rule: dict[str, Any], sample: str) -> bool:
         return any(path_matches(pattern, sample) for pattern in patterns)
     if kind == "hook":
         return hook_matches(rule, sample.strip())
+    if kind == "url":
+        parts = sample.split()
+        method, url = (parts[0].upper(), parts[1]) if len(parts) > 1 else ("GET", sample.strip())
+        return url_rule_matches(rule, method, url)
     if kind == "script":
         body = strip_script(sample)
         return any(regex_matches(pattern, body) for pattern in patterns)
@@ -696,7 +706,8 @@ def decide(tool: str, tool_input: Any, contour: str, access: str, rules: Iterabl
         return finish(steps, tool, data)
     rule = best(rule for rule in active if rule.get("kind") == "tool")
     if rule:
-        steps.append(step("правило", tool, rule["decision"], "інструмент", rule))
+        # 1.66.0: «Чому питаю: інструмент» said nothing - the rule is named
+        steps.append(step("правило", tool, rule["decision"], f"інструмент: правило «{rule.get('title') or rule.get('id')}»", rule))
     else:
         steps.append(step("немає правила", tool, "ask", "для інструмента немає правила"))
     return finish(steps, tool, data)
@@ -720,22 +731,103 @@ CURL_OUTPUT = ("-o", "--output")
 def aftertime_read(words: list[str]) -> tuple[bool, list[str]]:
     """``curl`` GET to the API of Aftertime on this host: (it is, the files it writes with -o). Anything that sends data,
     changes the method or reaches another host is not."""
-    if not words or words[0].lower() not in ("curl", "curl.exe"):
+    call = http_call(words)
+    if not call or call["program"] != "curl" or not call["read"] or not all(AFTERTIME_API.match(url) for url in call["urls"]):
         return False, []
-    urls = [word for word in words[1:] if re.match(r"^https?://", word, re.IGNORECASE)]
-    if not urls or not all(AFTERTIME_API.match(url) for url in urls):
-        return False, []
+    return True, call["outputs"]
+
+
+# 1.63.0 (вимога користувача 02.12): a permanent permission for a kind of operation on a resource - reading over HTTP
+# from a host and a path (the contour: «/PROD_SKI_HIRE/…»), whatever program the agent uses for it
+PS_HTTP = {"invoke-webrequest": "iwr", "iwr": "iwr", "invoke-restmethod": "iwr", "irm": "iwr"}
+IWR_SENDS = ("-body", "-infile", "-form")
+URL_RULE = re.compile(r"^(?:(GET|HEAD)\s+)?([A-Za-z0-9.*\-]+(?::\d+)?)(/\S*)?$", re.IGNORECASE)
+
+
+def http_call(words: list[str]) -> dict[str, Any] | None:
+    """A call of curl / Invoke-WebRequest / Invoke-RestMethod: ``{program, read, urls, outputs}``; ``read`` - it only
+    gets (no data, no other method) from URLs known exactly (no variables). None - not such a program."""
+    if not words:
+        return None
+    name = words[0].lower()
+    program = "curl" if name in ("curl", "curl.exe") else PS_HTTP.get(name)
+    if program is None:
+        return None
+    urls: list[str] = []
     outputs: list[str] = []
+    read = True
     for index, word in enumerate(words[1:], start=1):
-        if any(word == flag or word.startswith(flag + "=") or (flag.startswith("--") and word.startswith(flag)) for flag in CURL_SENDS):
-            return False, []
-        if re.match(r"^-[a-zA-Z]*[XdFTKG]", word) and not word.startswith("--"):  # combined short flags: -sX, -sd
-            return False, []
-        if word in CURL_OUTPUT and index + 1 < len(words):
-            outputs.append(words[index + 1])
-        elif word.startswith("--output="):
-            outputs.append(word.split("=", 1)[1])
-    return True, outputs
+        lower = word.lower()
+        if re.match(r"^https?://", word, re.IGNORECASE):
+            urls.append(word)
+            if "$" in word or "`" in word:
+                read = False
+            continue
+        if program == "curl":
+            if any(word == flag or word.startswith(flag + "=") or (flag.startswith("--") and word.startswith(flag)) for flag in CURL_SENDS):
+                read = False
+            elif re.match(r"^-[a-zA-Z]*[XdFTKG]", word) and not word.startswith("--"):  # combined short flags: -sX, -sd
+                read = False
+            elif word in CURL_OUTPUT and index + 1 < len(words):
+                outputs.append(words[index + 1])
+            elif word.startswith("--output="):
+                outputs.append(word.split("=", 1)[1])
+        else:
+            if lower in IWR_SENDS or lower.startswith(IWR_SENDS):
+                read = False
+            elif lower == "-method" and index + 1 < len(words) and words[index + 1].lower() not in ("get", "head"):
+                read = False
+            elif lower == "-outfile" and index + 1 < len(words):
+                outputs.append(words[index + 1])
+            elif lower == "-uri" and index + 1 < len(words) and not re.match(r"^https?://", words[index + 1], re.IGNORECASE):
+                read = False  # the address is a variable or an expression - not known exactly
+    return {"program": program, "read": read and bool(urls), "urls": urls, "outputs": outputs}
+
+
+def url_parts(url: str) -> tuple[str, str]:
+    """(host[:port] in lower case, path) of a URL; the query is not part of the resource."""
+    found = re.match(r"^https?://(?:[^@/]*@)?([^/?#]+)([^?#]*)", url, re.IGNORECASE)
+    if not found:
+        return "", ""
+    return found.group(1).lower(), found.group(2) or "/"
+
+
+def url_rule_matches(rule: dict[str, Any], method: str, url: str) -> bool:
+    host, path = url_parts(url)
+    if not host:
+        return False
+    for pattern in lines(rule.get("pattern")):
+        found = URL_RULE.match(pattern)
+        if not found:
+            continue
+        want = (found.group(1) or "GET").upper()
+        if method.upper() not in (want, "HEAD" if want == "GET" else want):
+            continue
+        if not fnmatch.fnmatchcase(host, found.group(2).lower()):
+            continue
+        glob = found.group(3) or "/**"
+        if fnmatch.fnmatchcase(path.lower(), glob.lower()) or (glob.endswith("/**") and path.lower().rstrip("/") == glob[:-3].lower()):
+            return True
+    return False
+
+
+def url_steps(call: dict[str, Any], active: list[dict[str, Any]], label: str) -> list[dict[str, Any]] | None:
+    """Steps of the ``url`` rules for a read: one per URL; None when a URL has no rule (decided as before)."""
+    rules = [rule for rule in active if rule.get("kind") == "url"]
+    if not call["read"] or not rules:
+        return None
+    steps: list[dict[str, Any]] = []
+    for url in call["urls"]:
+        rule = best(rule for rule in rules if url_rule_matches(rule, "GET", url))
+        if rule is None:
+            return None
+        steps.append(step("правило", f"GET {url}", rule["decision"], "ресурс (читання HTTP)", rule))
+    return steps
+
+
+def http_unknown(call: dict[str, Any]) -> list[dict[str, str]]:
+    """The reads a person may turn into a ``url`` rule (the drafts of «Дозволити назавжди»)."""
+    return [{"method": "GET", "url": url} for url in call["urls"]] if call.get("read") else []
 
 
 def shell_steps(analysis: Analysis, active: list[dict[str, Any]], roots: list[str], steps: list[dict[str, Any]]) -> None:
@@ -754,10 +846,19 @@ def shell_steps(analysis: Analysis, active: list[dict[str, Any]], roots: list[st
             for output in outputs:
                 path_step(output, join_path(segment.get("cwd"), output), active, roots, steps, "curl -o")
             continue
+        call = http_call(words)
+        found = url_steps(call, active, label) if call and (rule is None or rule["decision"] != "deny") else None
+        if found is not None:  # 1.63.0: a resource rule decides the read, whatever the rule of «curl»
+            steps.extend(found)
+            for output in call["outputs"]:
+                path_step(output, join_path(segment.get("cwd"), output), active, roots, steps, "curl -o")
+            continue
         if rule:
             steps.append(step("правило", label, rule["decision"], "команда", rule))
         else:
             steps.append(step("немає правила", label, "ask", f"для команди «{words[0]}» немає правила"))
+            if call and http_unknown(call):
+                steps[-1]["http"] = http_unknown(call)
     for write in analysis.writes:
         path_step(write["raw"], write["path"], active, roots, steps, write["by"])
     for script in analysis.scripts:
@@ -889,6 +990,57 @@ def ps_scratch_writes(body: str, roots: list[str]) -> tuple[str, list[str]]:
     return "".join(masked), paths
 
 
+def ps_unquote(token: str) -> str:
+    if len(token) > 1 and token[0] == token[-1] == "'":
+        return token[1:-1].replace("''", "'")
+    if len(token) > 1 and token[0] == token[-1] == '"':
+        return token[1:-1]
+    return token
+
+
+def ps_http_reads(body: str, active: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]], list[dict[str, str]]]:
+    """1.63.0: HTTP reads of a PowerShell text (``curl.exe URL``, ``Invoke-RestMethod -Uri URL``, ``$r = irm URL``).
+    A read whose every URL a ``url`` rule allows is blanked out (its program name - the write marker of the script),
+    a rule that asks or denies gives its step; reads without a rule are returned for the drafts of a rule."""
+    tokens = list(PS_TOKEN.finditer(body))
+    statements: list[list[re.Match]] = []
+    current: list[re.Match] = []
+    last = 0
+    for token in tokens:
+        if current and re.search(r"[;|}\n{(]", body[last:token.start()]):
+            statements.append(current)
+            current = []
+        current.append(token)
+        last = token.end()
+    if current:
+        statements.append(current)
+    masked = list(body)
+    steps: list[dict[str, Any]] = []
+    unknown: list[dict[str, str]] = []
+    for statement in statements:
+        words = [ps_unquote(token.group(0)) for token in statement]
+        start = 0
+        if len(words) > 2 and re.match(r"^\$[\w:]+$", words[0]) and words[1] == "=":  # $r = irm URL
+            start = 2
+        if start < len(words) and words[start] in ("&", "."):
+            start += 1
+        if start >= len(words):
+            continue
+        head = re.split(r"[\\/]", words[start])[-1].lower()
+        call = http_call([head] + words[start + 1:])
+        if call is None:
+            continue
+        found = url_steps(call, active, " ".join(words[start:]))
+        if found is None:
+            unknown.extend(http_unknown(call))
+            continue
+        steps.extend(found)
+        if all(item["decision"] == "allow" for item in found) and not call["outputs"]:
+            token = statement[start]
+            masked[token.start():token.end()] = " " * (token.end() - token.start())
+    return "".join(masked), steps, unknown
+
+
 def script_step(script: dict[str, Any], active: list[dict[str, Any]], steps: list[dict[str, Any]], roots: list[str] | None = None) -> None:
     label = f"{script['by']}: {script['path'] or '(текст)'}"
     if script.get("body") is None:
@@ -898,11 +1050,15 @@ def script_step(script: dict[str, Any], active: list[dict[str, Any]], steps: lis
     body, scratch = ps_scratch_writes(body, roots or [])
     for path in scratch:
         steps.append(step("тимчасова тека", f"{script['by']} → {path}", "allow", "запис у тимчасову теку агента"))
+    body, reads, unknown = ps_http_reads(body, active)
+    steps.extend(reads)
     rule = best(rule for rule in active if rule.get("kind") == "script" and any(regex_matches(p, body) for p in lines(rule.get("pattern"))))
     if rule:
         steps.append(step("правило", label, rule["decision"], "скрипт", rule))
     else:
         steps.append(step("немає правила", label, "ask", "для скрипта немає правила"))
+    if unknown and steps[-1]["decision"] == "ask":
+        steps[-1]["http"] = unknown
 
 
 def finish(steps: list[dict[str, Any]], tool: str, data: dict[str, Any], analysis: Analysis | None = None) -> dict[str, Any]:
@@ -919,8 +1075,23 @@ TASK_SEGMENT = re.compile(r"^b?\d{4,}$", re.IGNORECASE)  # the number of a task 
 def suggest(steps: list[dict[str, Any]], tool: str, data: dict[str, Any]) -> list[dict[str, Any]]:
     """Drafts of rules that would have allowed what a person is asked about (only commands, paths and tools)."""
     drafts: list[dict[str, Any]] = []
+    hosts: list[dict[str, Any]] = []
+    # 1.63.0: a read over HTTP - a permanent permission for this kind of operation on this resource (host + the first
+    # part of the path, e.g. the contour /PROD_SKI_HIRE/), or on the whole host; first, before any other draft
     for item in steps:
-        if item["decision"] != "ask" or item["layer"] != "немає правила":
+        for read in item.get("http") or [] if item["decision"] == "ask" else []:
+            host, path = url_parts(read["url"])
+            if not host:
+                continue
+            first = next((part for part in path.split("/") if part), "")
+            if first:
+                drafts.append({"kind": "url", "tool": "", "pattern": f"GET {host}/{first}/**", "scope": "resource",
+                               "title": f"Читання (GET) {host}/{first}/…"})
+            hosts.append({"kind": "url", "tool": "", "pattern": f"GET {host}/**", "scope": "host", "title": f"Читання (GET) з усього {host}"})
+    drafts += hosts  # the whole host - after the resources
+    for item in steps:
+        mcp_rule = item["layer"] == "правило" and tool.startswith("mcp__") and item["subject"] == tool  # 1.66.0
+        if item["decision"] != "ask" or (item["layer"] != "немає правила" and not mcp_rule):
             continue
         subject = item["subject"]
         if "→" in subject:
@@ -940,6 +1111,11 @@ def suggest(steps: list[dict[str, Any]], tool: str, data: dict[str, Any]) -> lis
             group = tool_group(tool)
             if group:
                 drafts.append({"kind": "tool", "tool": group["tool"], "pattern": "", "title": group["title"], "scope": "group"})
+            elif mcp_rule:  # 1.66.0: EDT_NEVER asked by its rule - no permanent permission is offered
+                continue
+            kind = mcp_kind(tool)
+            if kind:
+                drafts.append({"kind": "tool", "tool": kind["tool"], "pattern": "", "title": kind["title"], "scope": "group"})
             drafts.append({"kind": "tool", "tool": f"^{re.escape(tool)}$", "pattern": "", "title": f"Інструмент {tool}", "scope": "tool"})
             server = re.match(r"^(mcp__[^_]+(?:_[^_]+)*?__)", tool)
             if server and not tool.startswith(EDT):
@@ -947,7 +1123,7 @@ def suggest(steps: list[dict[str, Any]], tool: str, data: dict[str, Any]) -> lis
                                "title": f"Усі інструменти MCP {server.group(1)[5:-2]}"})
     unique: dict[str, dict[str, Any]] = {}
     for draft in drafts:
-        unique.setdefault(draft["kind"] + draft["pattern"] + draft["tool"], {**draft, "decision": "allow", "priority": 100})
+        unique.setdefault(draft["kind"] + draft["pattern"] + draft["tool"], {**draft, "decision": "allow", "priority": 100})  # > edt-danger (60)
     return list(unique.values())
 
 
@@ -977,16 +1153,63 @@ EDT_DANGER_TOOL = (r"^mcp__edt__(update_database|delete_\w+|rename_metadata_obje
                    r"|terminate_launch|infobase_\w+|cancel_job|edt_dialog|export_configuration_\w+)$")
 
 
+# 1.66.0 (вимога користувача 02.12: «дозволи для MCP за типом на всі чати, на запит, на задачу»): the dangerous EDT calls
+# that stay a separate decision of a person each time - no group rule, no grant for a request or a task (директиви DEV:
+# оновлення бази, видалення, перейменування - лише на явне прохання; гілки - лише main). The rest of EDT_DANGER has kinds.
+EDT_NEVER = ("update_database", "delete_metadata", "delete_project", "delete_infobase", "clean_project", "rename_metadata_object",
+             "create_git_branch", "switch_git_branch", "set_branch_infobase", "set_infobase_credentials",
+             # директиви: конфігурацію не вивантажувати в XML і не завантажувати в базу обхідними шляхами
+             "export_configuration_to_xml", "import_configuration_from_xml")
+EDT_SESSION = ("launch", "terminate_launch", "create_launch_config", "delete_launch_config", "set_variable", "infobase_sessions",
+               "infobase_extensions", "cancel_job", "edt_dialog")
+EDT_TRANSFER = ("export_configuration_to_file", "import_project_from_file", "translate_configuration", "create_infobase", "create_project")
+
 TOOL_GROUPS: list[dict[str, Any]] = [
     {"key": "edt-change", "title": "EDT: зміна конфігурації (метадані, модулі BSL, форми, СКД)", "tool": tools_regex(EDT, EDT_CHANGE)},
     {"key": "edt-debug", "title": "EDT: налагодження й тести (точки зупину, кроки, YAxUnit)", "tool": tools_regex(EDT, EDT_DEBUG)},
     {"key": "edt-read", "title": "EDT: лише читання", "tool": r"^mcp__edt__(get_|list_|read_|search_|find_|go_to_|validate_)"},
+    {"key": "edt-session", "title": "EDT: запуск клієнта, сеанси й розширення бази, діалоги EDT, скасування завдань", "tool": tools_regex(EDT, EDT_SESSION)},
+    {"key": "edt-transfer", "title": "EDT: вивантаження .cf, імпорт проєкту, переклад, створення бази чи проєкту", "tool": tools_regex(EDT, EDT_TRANSFER)},
 ]
+
+# 1.66.0: the kind of a call of any other MCP server - by the verb in the name of its tool (task_time_list - reading,
+# task_time_add - writing); a tool without such a verb (bitrix24_call) has no kind, only «this tool» / «the whole server»
+MCP_READ = ("get", "list", "find", "search", "read", "status", "query", "show", "lookup", "describe", "fetch", "check")
+MCP_WRITE = ("add", "set", "update", "create", "delete", "remove", "complete", "send", "post", "upload", "write", "edit", "move",
+             "rename", "start", "stop", "close", "approve", "assign", "file")
+
+
+def mcp_kind(tool: str) -> dict[str, Any] | None:
+    found = re.match(r"^(mcp__.+?__)(\w+)$", tool)
+    if not found or tool.startswith(EDT):
+        return None
+    server, words = found.group(1), found.group(2).lower().split("_")
+    name = server[5:-2]
+    if any(word in MCP_WRITE for word in words):
+        return {"tool": rf"^{re.escape(server)}(\w+_)?({'|'.join(MCP_WRITE)})(_\w+)?$", "title": f"MCP {name}: запис і зміни (add, set, update, delete, …)"}
+    if any(word in MCP_READ for word in words):
+        # a tool with a verb of writing anywhere in its name is not reading (task_list_delete)
+        return {"tool": rf"^{re.escape(server)}(?!(\w+_)?({'|'.join(MCP_WRITE)})(_|$))(\w+_)?({'|'.join(MCP_READ)})(_\w+)?$",
+                "title": f"MCP {name}: читання (get, list, find, …)"}
+    return None
+
+
+def never_granted(tool: str) -> bool:
+    """1.66.0: a call each time decided by a person alone (EDT_NEVER) - besides the questions and the plan of the agent."""
+    return tool in PERSON_ONLY or (tool.startswith(EDT) and tool[len(EDT):] in EDT_NEVER)
+
+
+def grant_covers(tool: str) -> bool:
+    """1.63.0: what «Дозволити все в цьому запиті / для задачі» lets through without a person: every call the engine asks
+    about, except the questions and the plan of the agent and the dangerous EDT calls (оновлення бази, видалення,
+    перейменування - директиви DEV: лише на явне прохання людини, кожен окремо). Denials stay denials."""
+    # 1.66.0: the dangerous EDT calls of a kind (запуск, сеанси, діалоги, вивантаження) are covered too; only EDT_NEVER is not
+    return not never_granted(tool)
 
 
 def tool_group(tool: str) -> dict[str, Any] | None:
-    """The kind of operation a tool belongs to; dangerous tools have none - each of them is decided on its own."""
-    if tool.startswith(EDT) and tool[len(EDT):] in EDT_DANGER:
+    """The kind of operation a tool belongs to; the calls of EDT_NEVER have none - each of them is decided on its own."""
+    if never_granted(tool):
         return None
     return next((group for group in TOOL_GROUPS if re.search(group["tool"], tool)), None)
 

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app import secret_store
 from app.api.agent import require_agent
 from app.db import get_db
 from app.models import CenterSnapshot, LabAgent, LabEnvironment, LabSecret
@@ -58,8 +59,8 @@ def save_connections(db: Session, data: dict[str, Any]) -> None:
 
 
 def connection_secrets(db: Session, conn_id: str) -> dict[str, str]:
-    rows = db.scalars(select(LabSecret).where(LabSecret.name.like(f"{SECRET_PREFIX}{conn_id}.%")))
-    return {row.name.removeprefix(f"{SECRET_PREFIX}{conn_id}."): row.value for row in rows}
+    prefix = f"{SECRET_PREFIX}{conn_id}."
+    return {name.removeprefix(prefix): value for name, value in secret_store.get_many(db, prefix=prefix).items()}   # 1.67.0
 
 
 def find_connection(db: Session, conn_id: str | None) -> dict[str, Any] | None:
@@ -193,7 +194,9 @@ def _turn_view(turn: AgentTurn) -> dict[str, Any]:
 def _approval_view(item: AgentApproval) -> dict[str, Any]:
     return {"id": item.id, "turn_id": item.turn_id, "tool": item.tool, "tool_use_id": item.tool_use_id, "input": item.input,
             "description": item.description, "status": item.status, "message": item.message, "mode_after": item.mode_after,
-            "created_at": item.created_at, "decided_at": item.decided_at, "policy": item.policy}
+            "created_at": item.created_at, "decided_at": item.decided_at, "policy": item.policy,
+            # 1.63.0: «Дозволити все в запиті / для задачі» - not for questions, the plan, dangerous EDT and hooks
+            "grantable": policy.grant_covers(item.tool) and not str((item.policy or {}).get("layer") or "").startswith("плагін")}
 
 
 def _event_view(event: AgentEvent) -> dict[str, Any]:
@@ -243,6 +246,61 @@ def deny_pending(db: Session, turn_id: str, message: str) -> int:
         item.status, item.message, item.decided_at = "deny", message, _now()
         count += 1
     return count
+
+
+# 1.63.0 (вимога користувача 02.12): a person allows every operation of the agent for the request being processed (the
+# turn) or for the whole task (all its sessions; a session without a task - this session). Kept as center snapshots
+# (the id is 40 characters: a prefix and the id without dashes); the grant of a turn is dropped when the turn ends.
+GRANT_PREFIX = "agg:"
+GRANT_TITLES = {"turn": "усі операції в цьому запиті", "task": "усі операції задачі"}
+
+
+def grant_key(scope: str, session: AgentSession, turn_id: str | None = None) -> str | None:
+    if scope == "turn":
+        return f"{GRANT_PREFIX}t:{str(turn_id or '').replace('-', '')[:32]}" if turn_id else None
+    if scope == "task":
+        return f"{GRANT_PREFIX}k:{session.task_id}" if session.task_id else f"{GRANT_PREFIX}s:{session.id.replace('-', '')[:32]}"
+    return None
+
+
+def grants_of(db: Session, session: AgentSession, turn_ids: list[str]) -> list[dict[str, Any]]:
+    """The grants in force for a session: of the task (or the session) and of the given running turns."""
+    found = []
+    keys = [("task", grant_key("task", session), None)] + [("turn", grant_key("turn", session, turn), turn) for turn in turn_ids]
+    for scope, key, turn in keys:
+        row = db.get(CenterSnapshot, key) if key else None
+        if row is not None:
+            title = GRANT_TITLES[scope] if scope == "turn" or not session.task_id else f"усі операції задачі #{session.task_id}"
+            if scope == "task" and not session.task_id:
+                title = "усі операції цієї сесії"
+            found.append({"scope": scope, "turn_id": turn, "task_id": session.task_id, "at": row.received_at, "title": title})
+    return found
+
+
+def grant_for(db: Session, session: AgentSession | None, turn_id: str) -> dict[str, Any] | None:
+    if session is None:
+        return None
+    grants = grants_of(db, session, [turn_id])
+    if not grants:
+        return None
+    one = next((item for item in grants if item["scope"] == "turn"), grants[0])
+    return {**one, "title": f"Дозвіл людини: {one['title']}"}
+
+
+def put_grant(db: Session, key: str, data: dict[str, Any]) -> None:
+    row = db.get(CenterSnapshot, key)
+    if row is None:
+        db.add(CenterSnapshot(id=key, data=data, received_at=_now()))
+    else:
+        row.data, row.received_at = data, _now()
+
+
+def drop_grant(db: Session, key: str | None) -> bool:
+    row = db.get(CenterSnapshot, key) if key else None
+    if row is None:
+        return False
+    db.delete(row)
+    return True
 
 
 def expire_approvals(db: Session, timeout_min: float) -> None:
@@ -364,12 +422,14 @@ def finish_turn(db: Session, turn: AgentTurn, body: dict[str, Any], values: dict
     turn.error = _text(body.get("error"), 4000) or None
     reported = float(body.get("cost_usd") or 0)
     deny_pending(db, turn.id, "Повідомлення завершено")
+    if session is not None:  # 1.63.0: the request is processed - its «усі операції» ends with it
+        drop_grant(db, grant_key("turn", session, turn.id))
     if session is None:
         turn.cost_usd = reported
         return
     # 1.22.0: Claude Code reports the total of the conversation - the turn costs the difference to the previous total
     same_chain = not body.get("sdk_session_id") or not session.sdk_session_id or body.get("sdk_session_id") == session.sdk_session_id
-    turn.cost_usd = round(lim.cost_delta(reported, last_cost_total(db, session), same_chain), 6)
+    turn.cost_usd = round(lim.cost_delta(reported, last_cost_total(db, session), same_chain, cost_totals(db, session)), 6)
     usage = body.get("usage") or {}
     session.cost_usd = (session.cost_usd or 0) + turn.cost_usd
     session.input_tokens = (session.input_tokens or 0) + int(usage.get("input_tokens") or 0)
@@ -394,6 +454,17 @@ def last_cost_total(db: Session, session: AgentSession) -> float | None:
         if value > 0:
             return value
     return None
+
+
+def cost_totals(db: Session, session: AgentSession) -> list[float]:
+    """1.78.0: the totals Claude Code reported at the end of the earlier turns of the session, oldest first."""
+    totals = []
+    for data in db.scalars(select(AgentEvent.data).where(AgentEvent.session_id == session.id, AgentEvent.kind == "finish")
+                           .order_by(AgentEvent.seq)):
+        value = float((data or {}).get("cost_total", (data or {}).get("cost_usd")) or 0)
+        if value > 0:
+            totals.append(value)
+    return totals
 
 
 def local_time(moment: datetime, settings: dict[str, Any]) -> str:
@@ -450,13 +521,13 @@ def router(ctx: Any) -> APIRouter:
 
     def read_task(db: Session, task_id: int) -> dict[str, Any]:
         """Title, description and link of a task through the webhook of the «Задачі Bitrix24» plugin (read only)."""
-        row = db.get(LabSecret, "plugin.devportal.webhook")
-        if row is None:
+        webhook = secret_store.get(db, "plugin.devportal.webhook")       # 1.67.0
+        if not webhook:
             return {"error": "вебхук плагіна «Задачі Bitrix24» не задано"}
         from app.plugins.builtin.devportal.backend import B24Client, B24Error, clean_title
 
         try:
-            b24 = B24Client(row.value, timeout=15)
+            b24 = B24Client(webhook, timeout=15)
             task = (b24.call("tasks.task.get", {"taskId": task_id, "select": ["ID", "TITLE", "DESCRIPTION", "RESPONSIBLE_ID", "DEADLINE"]})
                     .get("result") or {}).get("task") or {}
         except B24Error as error:
@@ -497,7 +568,7 @@ def router(ctx: Any) -> APIRouter:
             problems.append("типове підключення не задано")
         elif live and all(conns.runner_problem(default, item) for item in live):
             problems.append(conns.runner_problem(default, live[0]) or "")
-        return {"online": bool(live), "runners": found, "settings_problems": problems,
+        return {"online": bool(live), "runners": found, "settings_problems": problems, "currency": lim.currency(values),
                 "default_connection": default["title"] if default else None,
                 "queued": db.scalar(select(func.count()).select_from(AgentTurn).where(AgentTurn.status == "queued")),
                 "running": db.scalar(select(func.count()).select_from(AgentTurn).where(AgentTurn.status == "running"))}
@@ -535,7 +606,8 @@ def router(ctx: Any) -> APIRouter:
         found = runners(db)
         return {"default": data.get("default"), "items": [connection_view(db, item, found) for item in data["items"]],
                 "engines": conns.ENGINES, "auth": conns.AUTH, "auth_secrets": conns.AUTH_SECRETS,
-                "auth_variables": conns.AUTH_VARIABLES, "efforts": conns.EFFORTS, "thinking": conns.THINKING}
+                "auth_variables": conns.AUTH_VARIABLES, "efforts": conns.EFFORTS, "thinking": conns.THINKING,
+                "package_periods": conns.PACKAGE_PERIODS, "currency": lim.currency(settings(db))}
 
     @api.put("/connections/{conn_id}")
     def save_connection(conn_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -564,8 +636,8 @@ def router(ctx: Any) -> APIRouter:
         if data.get("default") == conn_id:
             data["default"] = data["items"][0]["id"] if data["items"] else None
         save_connections(db, data)
-        for row in db.scalars(select(LabSecret).where(LabSecret.name.like(f"{SECRET_PREFIX}{conn_id}.%"))):
-            db.delete(row)
+        for name in secret_store.names(db, prefix=f"{SECRET_PREFIX}{conn_id}."):
+            secret_store.delete(db, name)
         db.commit()
         return {"deleted": conn_id, "default": data.get("default")}
 
@@ -581,15 +653,11 @@ def router(ctx: Any) -> APIRouter:
             raise HTTPException(422, f"Підключення не має секретів {', '.join(unknown)} (додайте їх у «Секретні змінні»)")
         for name, value in body.items():
             key = f"{SECRET_PREFIX}{conn_id}.{name}"
-            row = db.get(LabSecret, key)
             if value is None:
-                if row:
-                    db.delete(row)
+                secret_store.delete(db, key)
             elif str(value).strip():
-                if row:
-                    row.value = str(value).strip()
-                else:
-                    db.add(LabSecret(name=key, value=str(value).strip(), description=f"Агенти ШІ, підключення {conn['title']}: {name}"))
+                secret_store.put(db, key, str(value).strip(),
+                                 None if secret_store.exists(db, key) else f"Агенти ШІ, підключення {conn['title']}: {name}")
         db.commit()
         return connection_view(db, conn, runners(db))
 
@@ -670,6 +738,9 @@ def router(ctx: Any) -> APIRouter:
             "work_dir": logic.work_dir(settings(db).get("task_root"), {"id": session.id, "task_id": session.task_id}),
             "models": (find_connection(db, session.connection) or {}).get("models") or [],
             "subscription": (find_connection(db, session.connection) or {}).get("auth") == "subscription",
+            "currency": lim.currency(settings(db)),
+            # 1.63.0: «усі операції» a person allowed - for the running request or the task
+            "grants": grants_of(db, session, [turn.id for turn in turns if turn.status in ("running", "approval")]),
         }
 
     def session_limits(db: Session, session: AgentSession) -> dict[str, Any]:
@@ -688,6 +759,47 @@ def router(ctx: Any) -> APIRouter:
             out.append({"connection": row.id[len(lim.SNAPSHOT_PREFIX):], "windows": lim.limits_view(dict(row.data or {}), _now()),
                         "blocked_until": until.isoformat() if until else None, "updated_at": (row.data or {}).get("updated_at")})
         return out
+
+    STATS_PERIODS = {"5h": timedelta(hours=5), "24h": timedelta(hours=24), "7d": timedelta(days=7), "30d": timedelta(days=30)}
+
+    @api.get("/stats")
+    def runner_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.76.0: the window «Статистика ранера» - runners on line, the queue, the limits of the Claude accounts with the
+        used part, the turns / cost / tokens for 5 h, 24 h, 7 and 30 days per model, and the coefficients of the cost
+        (the price table and how many turns match it)."""
+        now = _now()
+        found = runners(db)
+        items = load_connections(db)["items"]
+        titles = {item["id"]: item.get("title") or item["id"] for item in items}
+        limits = []
+        for row in db.scalars(select(CenterSnapshot).where(CenterSnapshot.id.like(lim.SNAPSHOT_PREFIX + "%"))).all():
+            conn = row.id[len(lim.SNAPSHOT_PREFIX):]
+            until = lim.blocked_until(dict(row.data or {}), now)
+            limits.append({"connection": conn, "title": titles.get(conn, conn), "windows": lim.limits_view(dict(row.data or {}), now),
+                           "blocked_until": until.isoformat() if until else None, "updated_at": (row.data or {}).get("updated_at")})
+        since = now - max(STATS_PERIODS.values())
+        default_conn = (find_connection(db, None) or {}).get("id") or ""
+        finishes = [(event.at, model or "", dict(event.data or {}), conn or default_conn) for event, model, conn in db.execute(
+            select(AgentEvent, AgentSession.model, AgentSession.connection).join(AgentSession, AgentSession.id == AgentEvent.session_id)
+            .where(AgentEvent.kind == "finish", AgentEvent.at >= since)).all()]
+        count = lambda status: db.scalar(select(func.count()).select_from(AgentTurn).where(AgentTurn.status == status))  # noqa: E731
+        return {"now": now.isoformat(),
+                "runners": [{key: item.get(key) for key in ("runner", "host", "online", "seen_at", "slots", "active", "runner_version",
+                                                             "bundled_cli", "sdk_version", "python", "os_user", "claude_login", "claude_auth",
+                                                             "claude_email", "claude_plan", "sdk_error", "engines")} for item in found],
+                "queue": {"queued": count("queued"), "running": count("running"),
+                          "max_parallel": int(settings(db).get("max_parallel") or 2)},
+                "connections": [{"id": item["id"], "title": item.get("title") or item["id"], "auth": item.get("auth"),
+                                 "engine": item.get("engine"), "package_price": item.get("package_price"),
+                                 "package_period": item.get("package_period") or "month"} for item in items],
+                "limits": limits,
+                "usage": lim.usage_summary(finishes, now, STATS_PERIODS, {item["id"]: item for item in items}),
+                "currency": lim.currency(settings(db)),
+                "prices": {"source": lim.PRICES_SOURCE, "rows": lim.price_rows(), "cache_write_5m": lim.CACHE_WRITE_5M,
+                           "cache_write_1h": lim.CACHE_WRITE_1H,
+                           "note": "Вартість ходу рахує сам Claude Code (total_cost_usd) за своїми цінами; Aftertime бере лише різницю "
+                                   "з попереднім підсумком розмови. Таблиця - довідка й перевірка: «за таблицею» - ходи, де звіт "
+                                   "Claude Code збігся з розрахунком (запис кешу - 1 год, 2× ціни вводу)."}}
 
     @api.post("/limits/{conn_id}/release")
     def release_limit(conn_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -897,8 +1009,62 @@ def router(ctx: Any) -> APIRouter:
                                                 **({"answers": answers} if answers else {}),
                                                 **({"response": response} if response else {})}, item.turn_id)
             refresh_status(db, session)
+        granted, released = None, 0
+        scope = body.get("grant")
+        if scope in ("turn", "task") and decision == "allow" and session is not None and _approval_view(item)["grantable"]:
+            granted, released = grant_all(db, session, item, scope)
         db.commit()
-        return {**_approval_view(item), "rule": policy_store.rule_view(remembered) if remembered else None}
+        return {**_approval_view(item), "rule": policy_store.rule_view(remembered) if remembered else None,
+                "grant": granted, "released": released}
+
+    def grant_all(db: Session, session: AgentSession, item: AgentApproval, scope: str) -> tuple[dict[str, Any], int]:
+        """1.63.0: «Дозволити все в цьому запиті / для задачі»: the grant, and the other calls of the same request (or
+        task) already waiting for a person and covered by it are allowed at once."""
+        put_grant(db, grant_key(scope, session, item.turn_id) or "", {"scope": scope, "session_id": session.id, "turn_id": item.turn_id,
+                                                                      "task_id": session.task_id, "approval_id": item.id})
+        grant = grants_of(db, session, [item.turn_id])
+        title = next((one["title"] for one in grant if one["scope"] == scope), GRANT_TITLES[scope])
+        add_event(db, session, "notice", {"text": f"Дозвіл людини: {title} - агент не питатиме дозволу (крім питань, плану, "
+                                                  "оновлення бази й небезпечних дій EDT)"}, item.turn_id)
+        if scope == "turn":
+            query = select(AgentApproval).where(AgentApproval.turn_id == item.turn_id)
+        elif session.task_id:
+            query = select(AgentApproval).join(AgentSession, AgentSession.id == AgentApproval.session_id).where(AgentSession.task_id == session.task_id)
+        else:
+            query = select(AgentApproval).where(AgentApproval.session_id == session.id)
+        released = 0
+        touched: dict[str, AgentSession] = {}
+        for other in db.scalars(query.where(AgentApproval.status == "pending", AgentApproval.id != item.id)).all():
+            if not _approval_view(other)["grantable"]:
+                continue
+            other.status, other.decided_at, other.message = "allow", _now(), None
+            owner = touched.get(other.session_id) or db.get(AgentSession, other.session_id)
+            policy_store.record(db, other.tool, policy_store.subject(other.tool, other.input), {
+                "decision": "allow", "layer": "дозвіл людини", "reason": f"Дозвіл людини: {title}", "rule_id": None,
+                "steps": (other.policy or {}).get("steps") or []}, contour=owner.contour if owner else "", session_id=other.session_id,
+                turn_id=other.turn_id)
+            if owner is not None:
+                touched[owner.id] = owner
+                add_event(db, owner, "approval", {"id": other.id, "tool": other.tool, "decision": "allow", "message": None,
+                                                  "mode_after": None, "grant": scope}, other.turn_id)
+            released += 1
+        for owner in touched.values():
+            refresh_status(db, owner)
+        return {"scope": scope, "title": title}, released
+
+    @api.delete("/sessions/{session_id}/grants/{scope}")
+    def revoke_grant(session_id: str, scope: str, turn_id: str = "", db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.63.0: the person takes back «усі операції» of the request (``turn_id``) or of the task."""
+        session = get_session(db, session_id)
+        if scope not in ("turn", "task"):
+            raise HTTPException(422, "scope: turn або task")
+        if scope == "turn" and not turn_id:
+            raise HTTPException(422, "turn_id: запит, дозвіл якого скасувати")
+        if not drop_grant(db, grant_key(scope, session, turn_id)):
+            raise HTTPException(404, "Такого дозволу немає")
+        add_event(db, session, "notice", {"text": "Дозвіл людини на всі операції скасовано: агент знову питатиме"}, turn_id or None)
+        db.commit()
+        return {"revoked": scope}
 
     # ---------------------------------------------------------- permission engine (1.16.0): rules, a check, the audit
 
@@ -1030,6 +1196,9 @@ def router(ctx: Any) -> APIRouter:
         work = logic.work_dir(values.get("task_root"), session_data)
         if work:
             env = {**env, "TEMP": work, "TMP": work}
+        # 1.65.0: with the sign-in required the agent's curl to the hooks of its session needs this token
+        from app.auth import session_token  # noqa: PLC0415
+        env = {**env, "AFTERTIME_SESSION_TOKEN": session_token(session.id)}
         add_event(db, session, "notice", {"text": f"Підключення «{conn['title']}» · модель {session.model or 'типова'}"
                                                   + (f" · effort {session.effort}" if session.effort else "")}, turn.id)
         db.commit()
@@ -1162,7 +1331,7 @@ def router(ctx: Any) -> APIRouter:
         work =logic.work_dir(values.get("task_root"), {"id": session.id, "task_id": session.task_id}) if session else None
         result = policy_store.decide(db, values, profile, _text(body.get("tool"), 200), body.get("input"), cwd=body.get("cwd") or None,
                                      files=files, temp=[str(item) for item in body.get("temp") or []], session_id=turn.session_id, turn_id=turn.id,
-                                     work_dir=work)
+                                     work_dir=work, grant=grant_for(db, session, turn.id))
         if result.get("decision") == "deny" and logic.lock_call(profile, tool):
             turn.lock = None
         db.commit()

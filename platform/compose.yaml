@@ -42,6 +42,13 @@ services:
       AFTERTIME_PACKS_DIR: /packs
       REPORTS_DIR: /data/reports
       AFTERTIME_STAND_DIR: /stand
+      AFTERTIME_PLUGINS_DIR: /plugins
+      # 1.89.0: the same EDT workspace as the host sees it (plugin «EDT»: git status runs on the host through the bridge)
+      AFTERTIME_EDT_WORKSPACE_HOST: ${AFTERTIME_EDT_WORKSPACE:-}
+      # 1.56.0: sign-in (app/auth): optional now; the rest (secrets, Google, Microsoft) comes from .env
+      AUTH_MODE: ${AUTH_MODE:-optional}
+      KEYCLOAK_URL: http://keycloak:8080/auth
+      AFTERTIME_PUBLIC_URL: ${AFTERTIME_PUBLIC_URL:-http://localhost:8083}
     volumes:
       # Organization settings; the public example is used unless AFTERTIME_CONFIG_DIR is set in .env.
       - ${AFTERTIME_CONFIG_DIR:-./config.example}:/config:ro
@@ -51,9 +58,13 @@ services:
       # Model packs: every sub-directory with aftertime-pack.json (the example pack by default).
       - ${AFTERTIME_PACKS_DIR:-./packs.example}:/packs:ro
       # 1.11.0: documentation read as an Obsidian vault (plugin «Документація»); Aftertime's own docs by default.
-      - ${AFTERTIME_VAULT_DIR:-./docs}:/vault:ro
+      # 1.90.0: writable - the documentation of blocks of contours added in the interface goes to the folder of the setting
+      # «Тека документації блоків» of the plugin (only there: <folder>/<contour>/<block>/)
+      - ${AFTERTIME_VAULT_DIR:-./docs}:/vault
       # 1.28.0: the EDT workspace (read-only) - layout and pictures of the real forms for the mockups (plugin «Макети»)
       - ${AFTERTIME_EDT_WORKSPACE:-./edt.example}:/edt:ro
+      # 1.87.0: external plugins - one folder per plugin, each a clone of its own repository (docs/developer-portal.md)
+      - ${AFTERTIME_PLUGINS_DIR:-./plugins.example}:/plugins:ro
       # Attachments of imported test reports (screenshots, videos, logs).
       - reports_data:/data/reports
     command: ["/app/docker-entrypoint.sh", "api"]
@@ -92,9 +103,106 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # 1.54.0: remote access (plugin «Віддалений доступ»): VNC/RDP/SSH in the browser, behind the nginx of the interface
+  # (/guacamole/). The API logs a browser in with signed and encrypted connection data (JSON authentication); the key is
+  # GUACAMOLE_JSON_SECRET_KEY of .env, the same for the API. No port on the host: only the frontend reaches it.
+  guacd:
+    image: guacamole/guacd:1.5.5
+    restart: unless-stopped
+
+  guacamole:
+    image: guacamole/guacamole:1.5.5
+    environment:
+      GUACD_HOSTNAME: guacd
+      # empty: Guacamole has no login and keeps restarting, the rest of Aftertime works (the plugin says what is missing)
+      JSON_SECRET_KEY: ${GUACAMOLE_JSON_SECRET_KEY:-}
+    depends_on:
+      - guacd
+    restart: unless-stopped
+
+  # 1.67.0: the secret store OpenBao (open fork of HashiCorp Vault, MPL-2.0) - an optional, replaceable module.
+  # On: COMPOSE_PROFILES=openbao and AFTERTIME_SECRET_STORE=openbao in .env, once tools/openbao-init.ps1. Off: remove
+  # both (the API keeps the values in lab_secrets; move them back first: python -m app.secret_store migrate --to database).
+  # Unsealed at start by the static seal: the key is OPENBAO_SEAL_DIR/unseal.key (outside git, next to .env of the
+  # machine). No port on the host: only the API (http://openbao:8200) and the init script (docker exec) reach it.
+  openbao:
+    image: openbao/openbao:2.7.3
+    profiles: ["openbao"]
+    command: ["server"]
+    environment:
+      BAO_ADDR: http://127.0.0.1:8200
+    volumes:
+      - ./openbao/openbao.hcl:/openbao/config/openbao.hcl:ro
+      - ${OPENBAO_SEAL_DIR:-./openbao/seal}:/openbao/seal:ro
+      - openbao_data:/openbao/file
+    healthcheck:
+      test: ["CMD", "bao", "status"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # 1.56.0: sign-in of people and service accounts (Keycloak, realm «aftertime» from keycloak/aftertime-realm.json).
+  # Its own database in the same PostgreSQL; the browser reaches it through the nginx of the interface (/auth/), the API
+  # inside Docker (http://keycloak:8080/auth). Secrets of the service accounts and the first administrator - in .env.
+  keycloak-db:
+    image: postgres:17-alpine
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-aftertime}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-aftertime-local}
+      PGDATABASE: ${POSTGRES_DB:-aftertime}
+    command: ["sh", "-c", "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='keycloak'\" | grep -q 1 || psql -c 'CREATE DATABASE keycloak'"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: ${POSTGRES_USER:-aftertime}
+      KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-aftertime-local}
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+      # the public address names every token (issuer); the API reaches the back channel inside Docker
+      KC_HOSTNAME: ${AFTERTIME_PUBLIC_URL:-http://localhost:8083}/auth
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-}
+      # placeholders of the realm file
+      AFTERTIME_PUBLIC_URL: ${AFTERTIME_PUBLIC_URL:-http://localhost:8083}
+      KEYCLOAK_SETUP_SECRET: ${KEYCLOAK_SETUP_SECRET:-}
+      AFTERTIME_BRIDGE_SECRET: ${AFTERTIME_BRIDGE_SECRET:-}
+      AFTERTIME_RUNNER_SECRET: ${AFTERTIME_RUNNER_SECRET:-}
+      AFTERTIME_CI_SECRET: ${AFTERTIME_CI_SECRET:-}
+      AFTERTIME_VM_AGENT_SECRET: ${AFTERTIME_VM_AGENT_SECRET:-}
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+      # 1.64.0: the sign-in pages in the style of Aftertime (theme «aftertime», set by the API on start)
+      - ./keycloak-themes/aftertime:/opt/keycloak/themes/aftertime:ro
+    depends_on:
+      keycloak-db:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    restart: unless-stopped
+
   frontend:
     build:
       context: ./frontend
+      # 1.87.0: the interface views of the external plugins are built in (their folder - the same as for the API)
+      additional_contexts:
+        plugins: ${AFTERTIME_PLUGINS_DIR:-./plugins.example}
       args:
         VITE_API_URL: ${VITE_API_URL:-/api/v1}
     depends_on:
@@ -113,3 +221,4 @@ volumes:
   postgres_data:
   redis_data:
   reports_data:
+  openbao_data:

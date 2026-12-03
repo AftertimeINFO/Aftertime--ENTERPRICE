@@ -29,14 +29,73 @@ from app.plugins import hooks as points
 from app.plugins.records import RecordStore
 from app.services.reports import reports_dir
 
-TYPES = [
-    ("incident", "Інциденти", re.compile(r"^\s*\[\s*(INCIDENT|INDICENT|INCIDENTS)\s*\]", re.I)),
-    ("change", "Запити на зміни", re.compile(r"^\s*\[\s*CHANGE\s*\]", re.I)),
-    ("problem", "Проблеми", re.compile(r"^\s*\[\s*PROBLEM\s*\]", re.I)),
-    ("project", "Проєкти", re.compile(r"^\s*\[\s*PROJECT\s*\]", re.I)),
+from . import integration as tm
+
+# 0.20.0 (Aftertime 1.81.0, вимога користувача 03.12): the types of the tasks are set by a person in «Розробка →
+# Налаштування → Задачі» (key, title, prefixes of the title «[BUG]», color, order) and shown everywhere at once. A type is
+# recognized by a prefix in square brackets at the start of the title. TYPES, TYPE_TITLES and TYPE_COLORS are changed in
+# place (``set_types``) - the statistics module imports them.
+DEFAULT_TYPES = [
+    {"key": "incident", "title": "Інциденти", "prefixes": ["INCIDENT", "INDICENT", "INCIDENTS"], "color": "#ff5a5a"},
+    {"key": "bug", "title": "Помилки", "prefixes": ["BUG", "BUGS"], "color": "#ff8ab0"},
+    {"key": "change", "title": "Запити на зміни", "prefixes": ["CHANGE"], "color": "#64d8cb"},
+    {"key": "problem", "title": "Проблеми", "prefixes": ["PROBLEM"], "color": "#ffb547"},
+    {"key": "project", "title": "Проєкти", "prefixes": ["PROJECT"], "color": "#d899ff"},
 ]
 OTHER = ("other", "Інше")
-TYPE_TITLES = {key: title for key, title, _ in TYPES} | {OTHER[0]: OTHER[1]}
+OTHER_COLOR = "#9fb3ab"
+TYPE_KEY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,19}$")
+TYPE_PREFIX_RE = re.compile(r"^[A-Za-zА-Яа-яІіЇїЄєҐґ0-9_ -]{1,30}$")
+TYPES: list[tuple[str, str, re.Pattern[str]]] = []
+TYPE_TITLES: dict[str, str] = {}
+TYPE_COLORS: dict[str, str] = {}
+
+
+def normalize_types(raw: Any) -> tuple[list[dict[str, Any]], list[str]]:
+    """The types as a person gave them -> the types to keep, and what is wrong (an empty list - they can be kept)."""
+    out, errors, seen = [], [], set()
+    for index, item in enumerate(raw if isinstance(raw, list) else []):
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("key") or "").strip().lower()
+        title = str(item.get("title") or "").strip()[:60]
+        prefixes = item.get("prefixes")
+        prefixes = [part.strip() for part in (prefixes.split(",") if isinstance(prefixes, str) else prefixes or []) if str(part).strip()]
+        color = str(item.get("color") or "").strip() or OTHER_COLOR
+        where = f"Тип {index + 1}"
+        if not TYPE_KEY_RE.match(key) or key == OTHER[0]:
+            errors.append(f"{where}: ключ - малі латинські літери, цифри, «_», «-», до 20 символів (не «other»)")
+        elif key in seen:
+            errors.append(f"{where}: ключ «{key}» уже є")
+        if not title:
+            errors.append(f"{where}: потрібна назва")
+        if not prefixes:
+            errors.append(f"{where}: потрібен хоча б один префікс (напр. BUG для «[BUG] …»)")
+        bad = [part for part in prefixes if not TYPE_PREFIX_RE.match(part)]
+        if bad:
+            errors.append(f"{where}: префікс «{bad[0]}» - літери, цифри, «_», «-», пробіл")
+        if not re.match(r"^#[0-9a-fA-F]{6}$", color):
+            errors.append(f"{where}: колір - #rrggbb")
+        seen.add(key)
+        out.append({"key": key, "title": title, "prefixes": [part.upper() for part in prefixes][:10], "color": color.lower()})
+    if not out and not errors:
+        errors.append("Потрібен хоча б один тип")
+    return out, errors
+
+
+def set_types(types: list[dict[str, Any]]) -> None:
+    TYPES[:] = [(item["key"], item["title"], re.compile(r"^\s*\[\s*(" + "|".join(re.escape(part) for part in item["prefixes"]) + r")\s*\]", re.I))
+                for item in types]
+    TYPE_TITLES.clear()
+    TYPE_TITLES.update({item["key"]: item["title"] for item in types} | {OTHER[0]: OTHER[1]})
+    TYPE_COLORS.clear()
+    TYPE_COLORS.update({item["key"]: item["color"] for item in types} | {OTHER[0]: OTHER_COLOR})
+
+
+set_types(DEFAULT_TYPES)
+# 1.86.1: the states of tasks.v2 (the timer) in words
+V2_STATUS = {"new": "Нова", "pending": "Очікує на виконання", "in_progress": "Виконується", "supposedly_completed": "Очікує на контроль",
+             "completed": "Завершена", "deferred": "Відкладена", "declined": "Відхилена"}
 STATUS_TITLES = {1: "Нова", 2: "Очікує на виконання", 3: "Виконується", 4: "Очікує на контроль",
                  5: "Завершена", 6: "Відкладена", 7: "Відхилена"}
 CLOSED = {4, 5, 7}
@@ -638,7 +697,18 @@ def router(ctx: Any) -> APIRouter:
     file_cache: dict[int, tuple[str, bytes]] = {}     # the last files given, at most FILE_CACHE_BYTES
     file_lock = threading.Lock()
 
+    def active(db: Session) -> tm.TaskIntegration:
+        """0.20.0: the integration module of the task manager (setting «integration», Bitrix24 by default)."""
+        try:
+            return tm.make(ctx.settings(db), lambda key: ctx.secret(db, key))
+        except tm.IntegrationError as error:
+            raise HTTPException(409, str(error)) from None
+
     def client(db: Session) -> B24Client:
+        # 0.20.0: the chat, attachments, people, timer and time are code of the Bitrix24 module - only while it is active
+        module = active(db)
+        if module.id != "bitrix24":
+            raise HTTPException(409, f"Це можливість модуля інтеграції Bitrix24; активний модуль «{module.title}» її не має")
         webhook = ctx.secret(db, "webhook")
         if not webhook:
             raise HTTPException(409, "Не задано вебхук Bitrix24: «Розробка → Плагіни → Задачі Bitrix24»")
@@ -780,32 +850,180 @@ def router(ctx: Any) -> APIRouter:
 
         return guarded(run)
 
+    types_state = {"at": 0.0}
+
+    def stored_types(db: Session) -> tuple[list[dict[str, Any]], bool]:
+        row = RecordStore(db, ctx.id, "config").get("types")
+        types = ((row.data or {}).get("types") if row is not None else None) or []
+        return (types, True) if types else ([dict(item) for item in DEFAULT_TYPES], False)
+
+    def apply_types(db: Session) -> None:
+        """The types of the settings into the classifier (read again at most every 10 s)."""
+        if time.monotonic() - types_state["at"] < 10:
+            return
+        set_types(stored_types(db)[0])
+        types_state["at"] = time.monotonic()
+
+    def types_view(db: Session) -> dict[str, Any]:
+        types, stored = stored_types(db)
+        return {"types": types, "other": {"key": OTHER[0], "title": OTHER[1], "color": OTHER_COLOR}, "custom": stored,
+                "defaults": DEFAULT_TYPES}
+
+    @api.get("/config/types")
+    def types_get(db: Session = Depends(get_db)) -> dict[str, Any]:
+        return types_view(db)
+
+    @api.put("/config/types")
+    def types_put(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.20.0: the types of the tasks (``{"types": [{key, title, prefixes, color}]}`` in the order of showing;
+        ``{"reset": true}`` - the types out of the box)."""
+        store = RecordStore(db, ctx.id, "config")
+        if body.get("reset"):
+            if store.get("types") is not None:
+                store.put("types", {"types": []}, author="person", note="типи за замовчуванням")
+        else:
+            types, errors = normalize_types(body.get("types"))
+            if errors:
+                raise HTTPException(422, "; ".join(errors))
+            store.put("types", {"types": types}, author="person", note="типи задач")
+        types_state["at"] = 0.0
+        apply_types(db)
+        for item in [item for item in cache.items if item.startswith(("tasks:", "time:", "stats:", "task:"))]:
+            cache.items.pop(item, None)
+        return types_view(db)
+
+    def colors_view(db: Session, module: tm.TaskIntegration) -> dict[str, Any]:
+        """0.20.0: the colors of the stages and statuses - set in the settings of the module, else its own, else automatic."""
+        stored, defaults = tm.TaskStore(db, ctx.id).colors(module.id), module.default_colors()
+        statuses = [{**item, "color": stored["statuses"].get(item["key"]) or defaults["statuses"].get(item["key"]) or tm.auto_color(item["title"]),
+                     "set": item["key"] in stored["statuses"]} for item in module.statuses()]
+        titles = sorted(set(tm.TaskStore(db, ctx.id).stage_titles(module.id)) | set(stored["stages"]))
+        stages_ = [{"key": title, "title": title, "color": stored["stages"].get(title) or defaults["stages"].get(title) or tm.auto_color(title),
+                    "set": title in stored["stages"]} for title in titles]
+        return {"integration": module.id, "title": module.title, "statuses": statuses, "stages": stages_}
+
     @api.get("/tasks")
     def tasks(scope: str = "open", days: int | None = None, refresh: bool = False,
               db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.20.0: the tasks are kept in Aftertime; the integration module of the task manager refreshes them. When the
+        module fails (or is not set), the tasks of the last synchronization are given with ``stale`` and ``problem``."""
         settings = ctx.settings(db)
         period = max(1, min(int(days or settings.get("days") or 14), 366))
-        key = f"tasks:{scope}:{period}:{settings.get('user_ids')}"
+        module = active(db)
+        apply_types(db)
+        key = f"tasks:{module.id}:{scope}:{period}:{settings.get('user_ids')}"
         if not refresh and (hit := cache.get(key, float(settings.get("cache_seconds") or 60))) is not None:
-            return hit
-        b24 = client(db)
+            return {**hit, "colors": colors_view(db, module)}
+        store = tm.TaskStore(db, ctx.id)
+        list_key = f"{scope}:{period}:{settings.get('user_ids') or ''}"
+        problem = module.configured()
+        fetched = None
+        if not problem:
+            try:
+                fetched = module.fetch_tasks(scope, period)
+            except tm.IntegrationError as error:
+                problem = str(error)
+        if fetched is not None:
+            synced = store.save_list(module.id, list_key, fetched["tasks"], fetched["users"])
+            rows, people = fetched["tasks"], fetched["users"]
+        else:
+            kept = store.load_list(module.id, list_key)
+            if kept is None:
+                raise HTTPException(502 if module.configured() == "" else 409, problem)
+            rows, people, synced = kept["tasks"], kept["users"], kept["synced_at"]
+        now = datetime.now(UTC)
+        apply_types(db)
+        rows = [{**row, "type": classify(row.get("title") or ""),
+                 "overdue": bool(row.get("deadline") and row.get("open") and datetime.fromisoformat(row["deadline"]) < now)} for row in rows]
+        rows.sort(key=lambda row: (not row["overdue"], row["deadline"] or "9999", -_int(row["id"])))
+        counts = {key_: sum(1 for row in rows if row["type"] == key_) for key_ in TYPE_TITLES}
+        result = {"fetched_at": synced, "users": people, "scope": scope, "days": period, "types": dict(TYPE_TITLES),
+                  "type_colors": dict(TYPE_COLORS), "type_order": list(TYPE_TITLES), "counts": counts,
+                  "tasks": rows, "integration": {"id": module.id, "title": module.title, "capabilities": sorted(module.capabilities)},
+                  "stale": fetched is None, "problem": problem if fetched is None else ""}
+        if fetched is not None:
+            cache.put(key, result)
+        return {**result, "colors": colors_view(db, module)}
 
-        def run() -> dict[str, Any]:
-            people = users(db, b24)
-            found = {task["id"]: task for task in b24.tasks({"RESPONSIBLE_ID": people, "!REAL_STATUS": sorted(CLOSED)})}
-            if scope == "all":
-                since = (datetime.now(UTC) - timedelta(days=period)).date().isoformat()
-                for task in b24.tasks({"RESPONSIBLE_ID": people, ">=CHANGED_DATE": since}):
-                    found.setdefault(task["id"], task)
-            names = stages(b24, {_int(task.get("groupId")) for task in found.values()})
-            now = datetime.now(UTC)
-            rows = [task_view(task, names, b24.portal, now) for task in found.values()]
-            rows.sort(key=lambda row: (not row["overdue"], row["deadline"] or "9999", -row["id"]))
-            counts = {key: sum(1 for row in rows if row["type"] == key) for key in TYPE_TITLES}
-            return {"fetched_at": now.isoformat(), "users": people, "scope": scope, "days": period,
-                    "types": TYPE_TITLES, "counts": counts, "tasks": rows}
+    def stored_task(db: Session, module: tm.TaskIntegration, task_id: str) -> dict[str, Any]:
+        row = RecordStore(db, ctx.id, "tasks").get(f"{module.id}:{task_id}")
+        if row is None:
+            raise HTTPException(404, f"Задачі {task_id} немає серед збережених в Aftertime: оновіть список задач")
+        return dict(row.data or {})
 
-        return cache.put(key, guarded(run))
+    @api.get("/tasks/{task_id}/stages")
+    def task_stages(task_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.21.0: the stages the task may be moved to (capability «stages» of the integration module), in their colors."""
+        module = active(db)
+        if not module.supports("stages"):
+            raise HTTPException(409, f"Модуль інтеграції «{module.title}» не змінює стадій")
+        task = stored_task(db, module, task_id)
+        try:
+            stages_ = module.task_stages(task)
+        except tm.IntegrationError as error:
+            raise HTTPException(502, str(error)) from None
+        # the color of a stage as in «Налаштування → Задачі»: set by a person, else of the module, else automatic
+        stored, defaults = tm.TaskStore(db, ctx.id).colors(module.id)["stages"], module.default_colors()["stages"]
+        color = lambda title: stored.get(title) or defaults.get(title) or tm.auto_color(title)  # noqa: E731
+        return {"task_id": task_id, "current": task.get("stage_id"),
+                "stages": [{**item, "color": color(item["title"])} for item in stages_]}
+
+    @api.post("/tasks/{task_id}/stage")
+    def task_stage_move(task_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.21.0: moves the task to another stage in the task manager (on behalf of the owner of the webhook) and keeps
+        the new stage in Aftertime at once; ``{"stage_id": …}``."""
+        module = active(db)
+        if not module.supports("stages"):
+            raise HTTPException(409, f"Модуль інтеграції «{module.title}» не змінює стадій")
+        task = stored_task(db, module, task_id)
+        try:
+            moved = module.move_stage(task, body.get("stage_id"))
+        except tm.IntegrationError as error:
+            raise HTTPException(502, str(error)) from None
+        row = tm.TaskStore(db, ctx.id).update_task(f"{module.id}:{task_id}", moved, note=f"стадія «{moved['stage']}» (змінено в Aftertime)")
+        for item in [item for item in cache.items if item.startswith(("tasks:", f"task:{task_id}"))]:
+            cache.items.pop(item, None)
+        return {"ok": True, **moved, "task": row}
+
+    @api.post("/tasks/{task_id}/complete")
+    def task_complete(task_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.22.0: «Завершити» in the card - the task is completed in the task manager (with the control of the creator,
+        so it waits for «Затвердити»); the new status is kept in Aftertime at once."""
+        module = active(db)
+        if not module.supports("complete"):
+            raise HTTPException(409, f"Модуль інтеграції «{module.title}» не завершує задач")
+        task = stored_task(db, module, task_id)
+        try:
+            done = module.complete_task(task)
+        except tm.IntegrationError as error:
+            raise HTTPException(502, str(error)) from None
+        patch = {key: done[key] for key in ("status", "status_code", "status_title", "open")}
+        row = tm.TaskStore(db, ctx.id).update_task(f"{module.id}:{task_id}", patch, note=f"завершено в Aftertime ({done['status_title']})")
+        for item in [item for item in cache.items if item.startswith(("tasks:", f"task:{task_id}", "time:", "stats:"))]:
+            cache.items.pop(item, None)
+        return {"ok": True, **done, "task": row}
+
+    @api.get("/colors")
+    def colors_get(db: Session = Depends(get_db)) -> dict[str, Any]:
+        return colors_view(db, active(db))
+
+    @api.put("/colors")
+    def colors_put(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.20.0: the colors of the stages (by name) and statuses (by code) of the active module; «#rrggbb», a missing
+        key - the color of the module / automatic."""
+        module = active(db)
+        tm.TaskStore(db, ctx.id).save_colors(module.id, body)
+        for item in [item for item in cache.items if item.startswith("tasks:")]:
+            cache.items.pop(item, None)
+        return colors_view(db, module)
+
+    @api.get("/integration")
+    def integration_info(db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.20.0: the active module, the installed ones and what each can do."""
+        module = active(db)
+        return {"active": module.id, "title": module.title, "problem": module.configured(),
+                "capabilities": sorted(module.capabilities), "capability_titles": tm.CAPABILITIES,
+                "installed": [{"id": key, "title": cls.title, "capabilities": sorted(cls.capabilities)} for key, cls in tm.INTEGRATIONS.items()]}
 
     @api.get("/tasks/{task_id}")
     def task_detail(task_id: int, refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
@@ -977,6 +1195,74 @@ def router(ctx: Any) -> APIRouter:
         """0.7.0: the messages of a task written in Aftertime with their status (pending / synced)."""
         return task_outbox(db, task_id)
 
+    # 0.17.0 (Aftertime 1.71.0): the time counter of a task is the timer of Bitrix24 itself (вимога 03.12; 0.16.0 kept
+    # its own counter): tasks.v2.Task.Tracking.Timer.start / .stop - the same calls as «Почати» / «Пауза» of the card of
+    # Bitrix24, on behalf of the owner of the webhook. Bitrix24 moves the task «У роботу» on the start, writes the entry
+    # of time on the stop (source «таймер») and stops the timer of another task when a new one starts.
+    def timer_view(b24: B24Client, task_id: int) -> dict[str, Any]:
+        task = b24.call("tasks.v2.Task.get", {"task": {"id": task_id}}).get("result") or {}
+        owner = owner_of(b24)
+        own = [item for item in task.get("timers") or [] if not owner or _int(item.get("userId")) == owner]
+        timer = own[0] if own else {}
+        started = _int(timer.get("startedAtTs"))
+        rights = task.get("rights") or {}
+        tracking = bool(task.get("allowsTimeTracking"))
+        allowed = tracking and bool(rights.get("timeTracking", True))
+        # 1.85.0: why the timer cannot start, and whether the start may switch the time tracking on itself
+        can_enable = not tracking and bool(rights.get("edit"))
+        reason = "" if allowed else ("У задачі вимкнено облік часу: запуск увімкне його" if can_enable
+                                     else "У задачі вимкнено облік часу, а прав змінювати задачу немає" if not tracking
+                                     else f"Bitrix24 не дозволяє облік часу для задачі в стані «{V2_STATUS.get(str(task.get('status') or ''), task.get('status') or '?')}»")
+        return {"task_id": task_id, "running": bool(started), "allowed": allowed, "tracking": tracking, "can_enable": can_enable,
+                "started_at": datetime.fromtimestamp(started, UTC).isoformat() if started else None,
+                "seconds": _int(timer.get("seconds")), "time_spent": _int(task.get("timeSpent")), "status": task.get("status") or "",
+                "reason": reason, "now": datetime.now(UTC).isoformat()}
+
+    def timer_call(db: Session, task_id: int, action: str) -> dict[str, Any]:
+        b24 = client(db)
+        try:
+            b24.call(f"tasks.v2.Task.Tracking.Timer.{action}", {"task": {"id": task_id}})
+        except B24Error as error:
+            raise HTTPException(502, f"Таймер Bitrix24 ({'запуск' if action == 'start' else 'зупинка'}): {error}") from None
+        for item in [item for item in cache.items if item.startswith(("task:", "tasks:", "time:"))]:
+            cache.items.pop(item, None)
+        try:
+            return timer_view(b24, task_id)
+        except B24Error as error:
+            raise HTTPException(502, str(error)) from None
+
+    @api.get("/tasks/{task_id}/timer")
+    def timer_get(task_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+        try:
+            return timer_view(client(db), task_id)
+        except B24Error as error:
+            raise HTTPException(502, str(error)) from None
+
+    @api.post("/tasks/{task_id}/timer/start")
+    def timer_start(task_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """1.85.0 (вимога користувача 03.12): a task without the time tracking gets it switched on first
+        (tasks.task.update ALLOW_TIME_TRACKING=Y - needs the right to edit the task), then the timer of Bitrix24 starts;
+        what Bitrix24 refuses comes back as the error (shown beside the button)."""
+        b24 = client(db)
+        try:
+            state = timer_view(b24, task_id)
+        except B24Error as error:
+            raise HTTPException(502, f"Таймер Bitrix24: {error}") from None
+        if not state["tracking"]:
+            if not state["can_enable"]:
+                raise HTTPException(403, "У задачі вимкнено облік часу, а прав змінювати задачу (ввімкнути його) немає")
+            try:
+                b24.call("tasks.task.update", {"taskId": task_id, "fields": {"ALLOW_TIME_TRACKING": "Y"}})
+            except B24Error as error:
+                raise HTTPException(502, f"Облік часу не ввімкнено: {error}") from None
+        elif not state["allowed"]:
+            raise HTTPException(409, state["reason"])
+        return timer_call(db, task_id, "start")
+
+    @api.post("/tasks/{task_id}/timer/stop")
+    def timer_stop(task_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
+        return timer_call(db, task_id, "stop")
+
     @api.post("/outbox/{key}/retry")
     def retry_now(key: str, db: Session = Depends(get_db)) -> dict[str, Any]:
         """0.7.0: try a pending message now instead of waiting for its turn."""
@@ -1098,6 +1384,7 @@ def router(ctx: Any) -> APIRouter:
                     managers: str | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
         """``user`` (0.14.0): any employee of the portal found in the choice of a person, instead of «ID виконавців».
         ``managers`` (0.15.0): ids of managers - all the people under them are counted (``user`` goes first)."""
+        apply_types(db)  # 0.20.0: the types of the settings
         settings = ctx.settings(db)
         period = max(1, min(int(days or settings.get("days") or 14), 92))
         try:
@@ -1140,6 +1427,7 @@ def router(ctx: Any) -> APIRouter:
         ``user`` (0.14.0): one employee of the portal outside «ID виконавців» - own snapshot ``…-u<id>``."""
         from app.models import CenterSnapshot, LabE2eRun
         from app.plugins.builtin.devportal.stats import compute
+        apply_types(db)  # 0.20.0: the types of the settings
 
         period = max(7, min(int(days), 180))
         heads = [] if user else chosen_managers(managers)

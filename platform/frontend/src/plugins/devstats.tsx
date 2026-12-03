@@ -15,7 +15,8 @@ import "./devstats.css";
  * 0.15.0 (Aftertime 1.52.0): the rating by managers - managers chosen (``managers=``) bring all the people under them,
  * the rating is grouped by the immediate manager. Only the tasks the owner of the webhook may see are counted. */
 
-const TYPE_ORDER = ["incident", "change", "problem", "project", "other"];
+// 0.20.0: the order of the types comes with the statistics (the settings «Задачі»); this one - before them
+const TYPE_ORDER = ["incident", "bug", "change", "problem", "project", "other"];
 const PERIODS = [7, 14, 30, 60, 90];
 const WEEKDAY = ["", "пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 const STORE = "aftertime.devstats";
@@ -328,13 +329,13 @@ export function DevStatsView({ plugin, get, onError, openSettings }: PluginViewP
       </div>
       <div className="stats-grid">
         <section><h4>Закриті задачі за тижнями</h4>
-          <WeekBars weeks={statWeeks} series={TYPE_ORDER.map((key) => ({ key, title: types[key] || key, values: team.throughput?.[key] || {} }))} /></section>
+          <WeekBars weeks={statWeeks} series={(Object.keys(types).length ? Object.keys(types) : TYPE_ORDER).map((key) => ({ key, title: types[key] || key, values: team.throughput?.[key] || {} }))} /></section>
         <section><h4>Прогони E2E за тижнями</h4>
           <WeekBars weeks={statWeeks} series={[{ key: "passed", title: "пройдено", values: mapOf(team.e2e_runs, "passed") }, { key: "failed", title: "збої", values: mapOf(team.e2e_runs, "failed") }, { key: "other", title: "інше", values: mapOf(team.e2e_runs, "other") }]} /></section>
         <section><h4>Нові версії DEV, протестовані E2E</h4>
           <WeekBars weeks={statWeeks} series={[{ key: "version", title: "версій", values: team.dev_versions_tested || {} }]} /></section>
         <section><h4>Час виконання за типом (медіана, дн.)</h4>
-          <table className="dev-table"><tbody>{TYPE_ORDER.map((key) => <tr key={key}><td>{types[key] || key}</td><td>{num(team.lead_days_by_type?.[key])}</td></tr>)}</tbody></table>
+          <table className="dev-table"><tbody>{(Object.keys(types).length ? Object.keys(types) : TYPE_ORDER).map((key) => <tr key={key}><td>{types[key] || key}</td><td>{num(team.lead_days_by_type?.[key])}</td></tr>)}</tbody></table>
           <h4>Час на стадії (медіана закритих, год)</h4>
           <table className="dev-table"><tbody>{Object.entries(team.stage_hours_median || {}).map(([stage, value]) => <tr key={stage}><td>{stage}</td><td>{num(value as number)}</td></tr>)}</tbody></table>
           <h4>Відкриті зараз за стадіями</h4>
@@ -349,7 +350,7 @@ export function DevStatsView({ plugin, get, onError, openSettings }: PluginViewP
         <div className="stats-grid two">
           <WeekBars weeks={statWeeks} unit=" год" series={[{ key: "hours", title: "години", values: row.hours_by_week || {} }]} />
           <table className="dev-table"><thead><tr><th>Тип</th><th>Год</th><th>Закрито</th></tr></thead>
-            <tbody>{TYPE_ORDER.map((key) => <tr key={key}><td>{types[key] || key}</td><td>{hh(row.hours_by_type?.[key] || 0)}</td><td>{row.closed_by_type?.[key] || 0}</td></tr>)}</tbody></table>
+            <tbody>{(Object.keys(types).length ? Object.keys(types) : TYPE_ORDER).map((key) => <tr key={key}><td>{types[key] || key}</td><td>{hh(row.hours_by_type?.[key] || 0)}</td><td>{row.closed_by_type?.[key] || 0}</td></tr>)}</tbody></table>
         </div>
       </section>)}
       {!cards.length && <p className="plugin-note empty-note">Для вибраної особи статистики немає: перерахуйте кнопкою «Оновити з Bitrix24».</p>}

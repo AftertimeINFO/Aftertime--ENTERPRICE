@@ -14,3 +14,6 @@ frontend/*.tsbuildinfo
 
 # backup copies made before edits (*.bak-YYYYMMDD-...) stay local
 *.bak-*
+
+# 1.89.0: the external plugins copied/created for the frontend build
+frontend/external-plugins/

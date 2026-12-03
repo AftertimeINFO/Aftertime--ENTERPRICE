@@ -34,6 +34,7 @@ EFFORTS = ["", "low", "medium", "high", "xhigh", "max"]
 THINKING = ["omitted", "summarized"]
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 ENV_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,79}$")
+PACKAGE_PERIODS = {"month": "місяць", "year": "рік"}
 CLAUDE_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]
 
 DEFAULTS = [
@@ -79,6 +80,10 @@ def normalize(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         "config_dir": str(raw.get("config_dir") or "").strip()[:400],
         "priority": raw.get("priority") if raw.get("priority") not in ("", None) else 100,
         "pool": bool(raw.get("pool")),
+        # 1.77.0: the price of the package (subscription) of the account, in dollars, per month or year - it goes into the
+        # cost (the statistics of the runner share it by time); empty - no package (paid by tokens)
+        "package_price": raw.get("package_price") if raw.get("package_price") not in ("", None) else None,
+        "package_period": raw.get("package_period") or "month",
     }
     if not ID_RE.match(conn["id"]):
         errors.append("id: малі латинські літери, цифри й «-», до 40 символів")
@@ -105,6 +110,15 @@ def normalize(raw: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
                 raise ValueError
         except (TypeError, ValueError):
             errors.append("Бюджет повідомлення: додатне число доларів")
+    if conn["package_price"] is not None:
+        try:
+            conn["package_price"] = round(float(conn["package_price"]), 2)
+            if conn["package_price"] < 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            errors.append("Вартість пакету: число доларів, не менше 0")
+    if conn["package_period"] not in PACKAGE_PERIODS:
+        errors.append("Період пакету: month або year")
     if conn["default_model"] and conn["models"] and conn["default_model"] not in conn["models"]:
         conn["models"].insert(0, conn["default_model"])
     for name in list(conn["env"]) + conn["secret_env"]:

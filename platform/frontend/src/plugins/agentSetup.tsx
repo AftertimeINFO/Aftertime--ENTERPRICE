@@ -134,6 +134,7 @@ function ConnectionCard({ item, data, runners, isDefault, open, onToggle, send, 
             ? `${runner}: ${account.login ? `увійшов ${account.email || "(адреса невідома)"}${account.plan ? `, план ${account.plan}` : ""}` : account.missing ? "теки немає" : "не увійшов"}`
             : `${runner}: вхід ще не перевірено`).join(" · ")}
           {item.pool ? ` · пул облікових записів, пріоритет ${item.priority ?? 100}` : ""}
+          {item.package_price != null ? ` · пакет $${item.package_price} / ${item.package_period === "year" ? "рік" : "місяць"}` : ""}
         </p>}
       </div>
       <div className="plugin-card-actions">
@@ -168,6 +169,11 @@ function ConnectionCard({ item, data, runners, isDefault, open, onToggle, send, 
         <label>Міркування в розмові <select value={form.thinking || "summarized"} onChange={(event) => set("thinking", event.target.value)}>
           <option value="summarized">короткий зміст</option><option value="omitted">не показувати</option></select></label>
         <label>Бюджет повідомлення, $ <input type="number" min="0" step="0.5" value={form.max_budget_usd} onChange={(event) => set("max_budget_usd", event.target.value)} /></label>
+        <label>Вартість пакету, $ <input type="number" min="0" step="1" value={form.package_price ?? ""} placeholder="порожньо - без пакету (оплата за токени)"
+          onChange={(event) => set("package_price", event.target.value === "" ? null : Number(event.target.value))} />
+          <small>напр. 24 / 120 - ціна плану облікового запису Claude; у «Статистиці ранера» ділиться пропорційно часу</small></label>
+        <label>Період пакету <select value={form.package_period || "month"} onChange={(event) => set("package_period", event.target.value)}>
+          {Object.entries(data.package_periods || { month: "місяць", year: "рік" }).map(([key, value]) => <option key={key} value={key}>{String(value)}</option>)}</select></label>
         <label>Шлях до Claude Code <input value={form.cli_path || ""} placeholder="вбудований у SDK" onChange={(event) => set("cli_path", event.target.value)} /></label>
       </>}
       {form.engine === "command" && <>

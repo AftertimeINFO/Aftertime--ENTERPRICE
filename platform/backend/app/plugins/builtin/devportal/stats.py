@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta
 from statistics import median
 from typing import Any, Iterable
 
-from app.plugins.builtin.devportal.backend import BULK_ENTRY_SECONDS, CLOSED, TYPE_TITLES, _int, classify
+from app.plugins.builtin.devportal.backend import BULK_ENTRY_SECONDS, CLOSED, TYPE_COLORS, TYPE_TITLES, _int, classify
 
 DONE = {4, 5}                       # completed (and «awaiting control»): a declined task (7) is not throughput
 WORK_STAGES = ("Розробка",)         # where the work goes on
@@ -158,7 +158,7 @@ def compute(tasks: list[dict[str, Any]], histories: dict[int, list[dict[str, Any
         person["hours_by_type"] = {key: round(value, 2) for key, value in person["hours_by_type"].items()}
 
     return {
-        "since": since.isoformat(), "until": until.isoformat(), "weeks": week_keys, "types": TYPE_TITLES,
+        "since": since.isoformat(), "until": until.isoformat(), "weeks": week_keys, "types": dict(TYPE_TITLES), "type_colors": dict(TYPE_COLORS),
         "team": {
             "closed": len(closed), "opened": len(opened), "open_now": len(open_now),
             "throughput": throughput,

@@ -1,9 +1,9 @@
 {
   "id": "vault",
   "name": "Документація",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "minAppVersion": "1.11.0",
-  "description": "Документація як vault Obsidian: markdown, [[wikilinks]], вкладення, зворотні посилання, теги, граф зв'язків і пошук. Лише читання: файли змінюються в Obsidian або git.",
+  "description": "Документація як vault Obsidian: markdown, [[wikilinks]], вкладення, зворотні посилання, теги, граф зв'язків і пошук. Файли змінюються в Obsidian або git; документацію блоків контурів (файли, нотатки) можна додати з інтерфейсу - у «Теку документації блоків».",
   "author": "Aftertime",
   "backend": "backend",
   "views": [
@@ -16,6 +16,10 @@
     {"key": "exclude", "title": "Пропускати теки", "type": "string", "default": ".git, .obsidian, .trash, node_modules",
      "help": "Імена тек через кому; тека з таким ім'ям пропускається на будь-якому рівні"},
     {"key": "max_file_kb", "title": "Найбільший документ, КБ", "type": "number", "default": 2048},
+    {"key": "blocks_folder", "title": "Тека документації блоків", "type": "string", "default": "Architecture",
+     "help": "Відносно vault: документи блоків контурів, додані в інтерфейсі, - у <тека>/<контур>/<блок>/ (на стенді, напр., Architecture/ski_hire)"},
+    {"key": "max_upload_mb", "title": "Найбільший файл документації блоку, МБ", "type": "number", "default": 25},
+    {"key": "site_pages", "title": "Найбільше сторінок у локальній копії розділу сайту", "type": "number", "default": 80},
     {"key": "rescan_seconds", "title": "Перевіряти зміни файлів не частіше, с", "type": "number", "default": 120,
      "help": "Індекс будується у фоні; кнопка «Оновити індекс» - одразу"}
   ],

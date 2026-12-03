@@ -1,6 +1,9 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import text
+
+from app.secret_store import SecretStoreError
 
 from app.api.routes import router
 from app.api.agent import router as agent_router
@@ -17,13 +20,15 @@ from app.api.stand import router as stand_router
 from app.api.test_scenarios import router as test_scenarios_router
 from app.api.tests import router as tests_router
 from app.api.vm_files import router as vm_files_router
+from app.auth import install as install_auth
 from app.config import settings
+from app.modules import install as install_modules
 from app.plugins import install as install_plugins
 from app.db import engine
 
 app = FastAPI(
     title="Aftertime Platform API",
-    version="1.52.0",
+    version="1.96.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(
@@ -33,6 +38,14 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# 1.67.0: the secret store (OpenBao) is down or sealed - 503 with the reason, not 500
+@app.exception_handler(SecretStoreError)
+def secret_store_unavailable(_request: Request, error: SecretStoreError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": f"Сховище секретів: {error}"})
+
+
 app.include_router(router)
 app.include_router(model_lab_router)
 app.include_router(e2e_router)
@@ -48,6 +61,10 @@ app.include_router(pipelines_router)
 app.include_router(vm_files_router)
 # 1.9.0: plugins (developer interface, docs/developer-portal.md) - core API and every plugin's router
 install_plugins(app, app.version)
+# 1.55.0: modules of the core switched on per contour (remote access), their routes under the contour
+install_modules(app)
+# 1.56.0: sign-in through Keycloak, roles and permissions of every request (app/auth)
+install_auth(app)
 
 
 @app.on_event("startup")

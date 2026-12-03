@@ -4,9 +4,9 @@ import { request, type Row } from "../api";
 export type SettingField = { key: string; title?: string; type?: "string" | "number" | "boolean" | "secret" | "text"; default?: unknown; required?: boolean; help?: string };
 export type PluginInfo = {
   id: string; name: string; version: string; minAppVersion: string; description: string; author: string;
-  views: { id: string; title: string; description?: string }[];
+  views: { id: string; title: string; description?: string; main?: boolean }[];
   settings_schema: SettingField[]; settings: Row; secrets: Record<string, boolean>;
-  enabled: boolean; has_backend: boolean; errors: string[];
+  enabled: boolean; has_backend: boolean; errors: string[]; external?: boolean;
 };
 
 const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });

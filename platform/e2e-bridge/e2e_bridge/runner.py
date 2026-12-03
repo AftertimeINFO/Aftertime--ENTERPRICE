@@ -74,6 +74,8 @@ class Settings:
     # The .gitlab-ci.yml of the stand: its jobs run here when Aftertime starts a local pipeline (GitLab down or not)
     pipeline_file: Path | None = None
     pipeline_work_dir: Path | None = None
+    # 1.62.0: the service account of the bridge in Keycloak (AFTERTIME_CLIENT_ID / _SECRET / _TOKEN_URL), see auth.py
+    auth_values: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, config_dir: Path) -> "Settings":
@@ -106,6 +108,7 @@ class Settings:
             specs_dir=Path(values["SPECS_DIR"]) if values.get("SPECS_DIR") else None,
             pipeline_file=Path(values["PIPELINE_FILE"]) if values.get("PIPELINE_FILE") else None,
             pipeline_work_dir=Path(values["PIPELINE_WORK_DIR"]) if values.get("PIPELINE_WORK_DIR") else None,
+            auth_values={key: values[key] for key in ("AFTERTIME_CLIENT_ID", "AFTERTIME_CLIENT_SECRET", "AFTERTIME_TOKEN_URL") if values.get(key)},
         )
 
 

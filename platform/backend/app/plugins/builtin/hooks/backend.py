@@ -29,6 +29,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
+from app import secret_store
 from app.db import SessionLocal, get_db
 from app.models import CenterSnapshot, LabPipelineJob, LabPipelineRun, LabSecret
 from app.plugins import hooks as points
@@ -171,10 +172,10 @@ def note(db: Session, session_id: str, text: str) -> None:
 def b24(db: Session):
     from app.plugins.builtin.devportal.backend import B24Client
 
-    row = db.get(LabSecret, "plugin.devportal.webhook")
-    if row is None:
+    webhook = secret_store.get(db, "plugin.devportal.webhook")       # 1.67.0
+    if not webhook:
         raise HookError("вебхук плагіна «Задачі Bitrix24» не задано")
-    return B24Client(row.value, timeout=30)
+    return B24Client(webhook, timeout=30)
 
 
 def b24_call(client: Any, method: str, params: dict[str, Any]) -> Any:
@@ -300,7 +301,10 @@ def do_comment(db: Session, run: dict[str, Any], action: dict[str, Any]) -> str:
 
 # 0.8.0 (вимога користувача 30.11): «Архівування» waits for «Затвердити» of the creator - the status of the task in
 # Bitrix24, read at most once in APPROVAL_SECONDS per task (the panel «Стадії» asks every 15 s)
-APPROVAL_SECONDS = 30.0
+# 0.10.0 (вимога користувача 01.12): the panel no longer reads Bitrix24 by itself every 30 s - the status of a closed task is
+# read by the background check once in CONTROL_POLL_S, or at once by the button «Оновити дані задачі» (``fresh``)
+APPROVAL_SECONDS = 300.0
+CONTROL_POLL_S = 300.0
 APPROVAL: dict[int, tuple[float, int | None, str]] = {}
 
 
@@ -311,13 +315,96 @@ def task_status(db: Session, task_id: int, fresh: bool = False) -> tuple[int | N
         return hit[1], hit[2]
     status: int | None
     try:
-        status, problem = int(pick(b24_task(b24(db), task_id, ["STATUS"]), "status", "STATUS") or 0), ""
+        # 0.10.0: ``realStatus`` first - ``status`` of Bitrix24 may be negative (overdue, not viewed)
+        task = b24_task(b24(db), task_id, ["STATUS", "REAL_STATUS"])
+        status, problem = int(pick(task, "realStatus", "REAL_STATUS", "status", "STATUS") or 0), ""
     except HookError as error:
         status, problem = None, str(error)
     except Exception as error:  # noqa: BLE001 - Bitrix24 unreachable: the stage stays locked, the panel still works
         status, problem = None, f"Bitrix24 недоступний: {error}"[:300]
     APPROVAL[task_id] = (time.monotonic(), status, problem)
     return status, problem
+
+
+def current_close(mark: dict[str, Any], last: dict[str, Any] | None) -> dict[str, Any] | None:
+    """0.10.0: the closing still in force - a closing before the creator returned the task (``reopened_at``) does not count."""
+    since = mark.get("reopened_at")
+    if not last or not since:
+        return last
+    try:
+        return last if datetime.fromisoformat(str(last.get("created_at"))) >= datetime.fromisoformat(str(since)) else None
+    except (TypeError, ValueError):
+        return last
+
+
+def returned(status: int | None) -> bool:
+    """0.10.0: the creator returned the closed task (in Bitrix24 «Повернути на доопрацювання»): neither on control nor approved."""
+    return status is not None and status not in (engine.TASK_CONTROL, engine.TASK_APPROVED)
+
+
+def reopen(ctx: Any, db: Session, session: dict[str, Any], status: int, by: str) -> None:
+    """0.10.0 (вимога користувача 01.12): the task came back from the creator - «Розробка» is in work again (the closing, the
+    check and the update are to be done anew) and the task moves to the stage «Розробка» in Bitrix24."""
+    now = _iso(_now())
+    set_mark(db, session["id"], {"reopened_at": now, "reopened_status": status, "development_done_at": None,
+                                 "development_done_by": "returned", "review_passed_at": None, "review_returned_at": now,
+                                 "review_comment": "Постановник повернув задачу на доопрацювання в Bitrix24"})
+    name = engine.TASK_STATUS_NAMES.get(status, status)
+    note(db, session["id"], f"Постановник повернув задачу на доопрацювання (статус у Bitrix24 «{name}») - стадія «Розробка» "
+                            "знову в роботі; причину див. у коментарях задачі")
+    start = next((hook for hook in load_hooks(db) if hook.get("stage") == "development"
+                  and engine.applies(hook, str(session.get("contour") or "dev"))), None)
+    if start:
+        try:
+            start_run(ctx, db, start, session, {}, by)
+        except HTTPException as error:  # the hook «Розробка» is running already
+            note(db, session["id"], f"Хук «{start['title']}» не запущено: {error.detail}")
+
+
+def sync_task(ctx: Any, db: Session, session_id: str, fresh: bool, by: str = "auto") -> dict[str, Any]:
+    """0.10.0: the status of a closed task, not approved yet, from Bitrix24; a returned task goes back to «Розробка»."""
+    from app.plugins.builtin.agents.backend import hook_session
+    from app.plugins.builtin.agents.models import AgentSession
+
+    row = db.get(AgentSession, session_id)
+    if row is None:
+        raise HTTPException(404, "Сесію агента не знайдено")
+    session = hook_session(row)
+    out: dict[str, Any] = {"session_id": session_id, "task_id": session.get("task_id"), "status": None, "status_title": "",
+                           "problem": "", "returned": False, "checked": False}
+    if not session.get("task_id"):
+        return out
+    if fresh:
+        APPROVAL.pop(int(session["task_id"]), None)
+    closed = current_close(get_mark(db, session_id),
+                           next((item for item in run_rows(db, session_id, 50) if item.get("stage") == "close"), None))
+    if row.archived or not closed or closed.get("status") != "success":
+        return out  # the task is not closed by the hook (or already archived) - nothing waits for the creator
+    status, problem = task_status(db, int(session["task_id"]), fresh)
+    out.update(status=status, status_title=engine.TASK_STATUS_NAMES.get(status, "") if status is not None else "",
+               problem=problem, checked=True)
+    if returned(status):
+        reopen(ctx, db, session, int(status), by)
+        out["returned"] = True
+    return out
+
+
+def control_tick(ctx: Any, db: Session) -> int:
+    """0.10.0: one pass of the background check - the sessions whose task is closed but not approved; returns how many
+    tasks came back."""
+    from app.plugins.builtin.agents.models import AgentSession
+
+    if not ctx.state(db).get("enabled") or not secret_store.exists(db, "plugin.devportal.webhook"):
+        return 0
+    ids = db.scalars(select(AgentSession.id).where(AgentSession.archived.is_(False), AgentSession.task_id.is_not(None),
+                                                   AgentSession.parent_id.is_(None))).all()
+    count = 0
+    for session_id in ids:
+        try:
+            count += bool(sync_task(ctx, db, session_id, fresh=True)["returned"])
+        except Exception:  # noqa: BLE001 - one task (or Bitrix24) failing does not stop the others
+            db.rollback()
+    return count
 
 
 STATUS_NAMES = {2: "Чекає виконання", 3: "Виконується", 4: "Очікує на контроль", 5: "Завершена", 6: "Відкладена"}
@@ -804,7 +891,7 @@ def router(ctx: Any) -> APIRouter:
             if hook:
                 url = engine.run_path(api_base(db), str(session["id"]), hook["id"])
                 return {"decision": "deny", "reason": f"оновлення бази виконує Aftertime (хук «{hook['title']}»), не EDT-MCP: "
-                        f"curl -s -X POST \"{url}\" -H \"Content-Type: application/json\" -d '{{\"version\": \"<x.y.z.w>\"}}', "
+                        f"curl -s -X POST \"{url}\"{engine.AUTH} -H \"Content-Type: application/json\" -d '{{\"version\": \"<x.y.z.w>\"}}', "
                         "потім чекай результат за id запуску"}
             return None
         asked = engine.requested_hook(tool, tool_input)
@@ -883,6 +970,7 @@ def router(ctx: Any) -> APIRouter:
         from app.plugins.builtin.agents.models import AgentEvent
 
         lasts = {stage_id: next((item for item in runs if item.get("stage") == stage_id), None) for stage_id, _ in engine.STAGES}
+        lasts["close"] = current_close(mark, lasts["close"])  # 0.10.0: a closing before the task was returned does not count
         # 1.35.0: the stages go in order - EDT changes after the last successful update open the update again
         updated = lasts.get("update") if (lasts.get("update") or {}).get("status") == "success" else None
         changed = False
@@ -899,6 +987,9 @@ def router(ctx: Any) -> APIRouter:
         status, problem = engine.TASK_APPROVED, ""
         if not archived and (lasts.get("close") or {}).get("status") == "success" and session.get("task_id"):
             status, problem = task_status(db, int(session["task_id"]))  # 0.8.0: «В архів» - after «Затвердити»
+            if returned(status):  # 0.10.0: the creator returned the task - «Розробка» again
+                reopen(ctx, db, session, int(status), "auto")
+                return stages(session_id, db)
         access = engine.stage_access(lasts, changed, has_update, done, reviewed(mark, updated), archived, status, problem)
         out = []
         for stage_id, title in engine.STAGES:
@@ -922,6 +1013,7 @@ def router(ctx: Any) -> APIRouter:
                 "development_done_at": mark.get("development_done_at"),
                 "review_passed_at": mark.get("review_passed_at"), "review_returned_at": mark.get("review_returned_at"),
                 "review_comment": mark.get("review_comment"), "archived_at": mark.get("archived_at"),
+                "reopened_at": mark.get("reopened_at"),
                 # 0.3.0: what the standard closing writes when nothing is typed (the templates of the hook «Закриття»)
                 "close_preview": closing_texts(db, next((item for item in active if item.get("stage") == "close"), None),
                                                session_id, session.get("task_id"), session.get("title") or "", {})}
@@ -972,7 +1064,8 @@ def router(ctx: Any) -> APIRouter:
         row = db.get(AgentSession, session_id)
         if row.archived:
             raise HTTPException(409, "Сесію вже заархівовано")
-        closed = next((item for item in run_rows(db, session_id, 50) if item.get("stage") == "close"), None)
+        closed = current_close(get_mark(db, session_id),
+                               next((item for item in run_rows(db, session_id, 50) if item.get("stage") == "close"), None))
         if not closed or closed.get("status") != "success":
             raise HTTPException(409, "Архівування - лише після закриття задачі (стадія «Закриття»)")
         if row.status in ("queued", "running", "approval"):
@@ -983,11 +1076,31 @@ def router(ctx: Any) -> APIRouter:
             raise HTTPException(409, "Архівування - лише після затвердження задачі постановником у Bitrix24 («Затвердити»): "
                                 + (f"статус не прочитано ({problem})" if status is None
                                    else f"зараз статус «{engine.TASK_STATUS_NAMES.get(status, status)}»"))
+        if returned(status):  # 0.10.0
+            reopen(ctx, db, session, int(status), "person")
+            raise HTTPException(409, "Постановник повернув задачу на доопрацювання - стадія «Розробка» знову в роботі")
         row.archived = True
         db.commit()
         set_mark(db, session_id, {"archived_at": _iso(_now())})
         note(db, session_id, "Стадія «Архівування»: сесію заархівовано (людина)")
         return {"session_id": session["id"], "archived": True}
+
+    @api.post("/sessions/{session_id}/sync")
+    def sync(session_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """0.10.0 (вимога користувача 01.12): the button «Оновити дані задачі» - the status of the task is read from Bitrix24
+        now; a task the creator returned goes back to «Розробка»."""
+        return sync_task(ctx, db, session_id, fresh=True, by="person")
+
+    def control_loop() -> None:
+        while True:
+            time.sleep(CONTROL_POLL_S)
+            try:
+                with SessionLocal() as db:
+                    control_tick(ctx, db)
+            except Exception:  # noqa: BLE001 - the database or Bitrix24 is down: the next pass tries again
+                pass
+
+    api.add_event_handler("startup", lambda: threading.Thread(target=control_loop, daemon=True, name="hooks-control").start())
 
     @api.post("/sessions/{session_id}/run/{hook_id}")
     def run_hook(session_id: str, hook_id: str, body: dict[str, Any] | None = None, by: str = "agent",

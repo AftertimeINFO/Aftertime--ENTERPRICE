@@ -33,7 +33,7 @@ textarea {
 }
 .topbar {
   display: grid;
-  grid-template-columns: 250px minmax(220px, 1fr) auto auto 95px;
+  grid-template-columns: 250px minmax(220px, 1fr) auto auto 95px auto;
   gap: 18px;
   align-items: center;
   padding: 0 22px;
@@ -1403,7 +1403,7 @@ pre {
     transform-origin: left;
   }
   .topbar {
-    grid-template-columns: 210px minmax(150px, 1fr) auto auto 70px;
+    grid-template-columns: 210px minmax(150px, 1fr) auto auto 70px auto;
   }
   .metric-grid {
     grid-template-columns: repeat(4, 1fr);

@@ -22,6 +22,7 @@ import sys
 import time
 from pathlib import Path
 
+from e2e_bridge.auth import ServiceToken, install
 from e2e_bridge.center import Center, CenterError
 from e2e_bridge.local_center import LocalCenter
 from e2e_bridge.runner import Settings, folder_states, follow, load_bindings
@@ -74,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
 def _dispatch(args: argparse.Namespace) -> int:
     directory = config_dir()
     settings = Settings.load(directory)
+    # 1.62.0: requests to the Aftertime API carry the token of the bridge's service account (Keycloak)
+    install(settings.aftertime_url, ServiceToken.from_values(settings.auth_values))
     bindings = load_bindings(directory, settings.packs_dir or directory.parent)
     # RUN_ALL in bridge.env: the bridge launches the stand's run-all.ps1 itself; otherwise an external control center (CENTER_URL).
     center = LocalCenter(settings.run_all, settings.jobs_dir, specs_dir=settings.specs_dir) if settings.run_all else Center(settings.center_url)

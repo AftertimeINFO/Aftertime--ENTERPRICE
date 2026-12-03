@@ -5,6 +5,7 @@ import { fromMentions, leadingQuotes, matchPeople, type Mention, mentionQuery, t
 import { PersonLink } from "./personCard";
 import { hours } from "./pluginApi";
 import "./taskParts.css";
+import { useImageViewer } from "./imageViewer";
 
 /**
  * devportal 0.4.0 (Aftertime 1.24.0): the parts of a task card made like the card of Bitrix24 - the description,
@@ -185,14 +186,17 @@ const fileSize = (size: number) => size >= 1048576 ? `${(size / 1048576).toFixed
 /** 0.9.0 (Aftertime 1.37.0): the files of a chat message, given by Aftertime (GET /plugins/devportal/files/{id}).
  * A picture is shown as a preview (a click opens it whole in a new tab), another file is a link to download. */
 export function ChatFiles({ files, href }: { files?: Row[]; href?: (id: number) => string }) {
-  if (!files?.length) return null;
   const url = href || ((id: number) => `${import.meta.env.VITE_API_URL || "/api/v1"}/plugins/devportal/files/${encodeURIComponent(String(id))}`);
-  const pictures = files.filter((file) => file.type === "image");
-  const others = files.filter((file) => file.type !== "image");
+  const pictures = (files || []).filter((file) => file.type === "image");
+  const others = (files || []).filter((file) => file.type !== "image");
+  // 1.80.0: a picture opens in a window on this page (Ctrl/middle click - a new tab, as before)
+  const { onClick, viewer } = useImageViewer(pictures.map((file) => ({ src: url(file.id), name: String(file.name || ""), note: fileSize(Number(file.size) || 0) })));
+  if (!files?.length) return null;
   return <>
+    {viewer}
     {pictures.length > 0 && <ul className="agent-images sent task-chat-images" aria-label="Картинки повідомлення">
-      {pictures.map((file) => <li key={file.id}>
-        <a href={url(file.id)} target="_blank" rel="noreferrer" title={`${file.name} · ${fileSize(Number(file.size) || 0)} - відкрити`}>
+      {pictures.map((file, index) => <li key={file.id}>
+        <a href={url(file.id)} target="_blank" rel="noreferrer" onClick={onClick(index)} title={`${file.name} · ${fileSize(Number(file.size) || 0)} - відкрити`}>
           <img src={url(file.id)} alt={String(file.name || "картинка")} loading="lazy"
             width={file.width || undefined} height={file.height || undefined} />
         </a>

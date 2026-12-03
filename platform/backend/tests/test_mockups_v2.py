@@ -289,3 +289,49 @@ def test_new_element_takes_the_size_of_its_neighbours_and_mock_adds_layout():
     steps = spec.plan(parsed["forms"][0], compiled["forms"][0])
     assert "Высота 2, РастягиватьПоГоризонтали = Истина (як «АктивироватьСтол4»)" in steps[0]
 
+
+
+def test_session_token_paths_for_mockups():
+    """Aftertime 1.68.0: the token of an agent session reaches the mockups (reads, the agent's writes), not archive/restore."""
+    from app.auth import permissions
+
+    ok = permissions.session_token_path
+    base = "/api/v1/plugins/mockups"
+    assert ok("GET", f"{base}/language", "s-1") and ok("GET", f"{base}/forms/m-1/agent.md", "s-1")
+    for path in ("/forms", "/forms/m-1/import", "/forms/m-1/compile", "/forms/m-1/tests", "/forms/m-1/verify", "/forms/m-1/status"):
+        assert ok("POST", base + path, "s-1"), path
+    assert ok("PUT", f"{base}/forms/m-1", "s-1")
+    assert not ok("DELETE", f"{base}/forms/m-1", "s-1") and not ok("POST", f"{base}/forms/m-1/restore", "s-1")
+    assert not ok("PUT", "/api/v1/plugins/mockups/settings", "s-1") and not ok("POST", "/api/v1/lab/secrets", "s-1")
+
+
+def test_agent_session_writes_only_mockups_of_its_task(client, monkeypatch):
+    """0.6.0: an agent session (token AFTERTIME_SESSION_TOKEN) creates its mockup in its task, changes only those of its
+    task, is always «agent» (cannot approve with a «person» header)."""
+    base = "/api/v1/plugins/mockups"
+    other = client.post(f"{base}/forms", json={"title": "чужий", "task_id": 1, "spec": "forms: []"}, headers=PERSON).json()["key"]
+    monkeypatch.setattr(mockups, "session_task", lambda request, db: (True, 777001))
+    made = client.post(f"{base}/forms", json={"title": "Угода", "spec": "forms: []"}, headers=PERSON).json()
+    assert made["task_id"] == 777001
+    assert client.post(f"{base}/forms", json={"title": "x", "task_id": 1}).status_code == 403
+    key = made["key"]
+    assert client.put(f"{base}/forms/{key}", json={"spec": "forms: [{id: a}]", "task_id": 1}).json()["task_id"] == 777001
+    assert client.post(f"{base}/forms/{key}/compile", json={}).status_code == 200
+    assert client.post(f"{base}/forms/{key}/status", json={"status": "review"}).json()["status"] == "review"
+    assert client.post(f"{base}/forms/{key}/status", json={"status": "approved"}, headers=PERSON).status_code == 403
+    for call in (lambda: client.put(f"{base}/forms/{other}", json={"spec": "x"}),
+                 lambda: client.post(f"{base}/forms/{other}/compile", json={}),
+                 lambda: client.post(f"{base}/forms/{other}/status", json={"status": "review"}),
+                 lambda: client.post(f"{base}/forms/{other}/import", json={"fqn": RMOP}),
+                 lambda: client.post(f"{base}/forms/{other}/verify")):
+        answer = call()
+        assert answer.status_code == 403 and "#777001" in answer.json()["detail"]
+    assert client.get(f"{base}/forms/{other}").status_code == 200            # reads stay open
+    monkeypatch.setattr(mockups, "session_task", lambda request, db: (True, None))
+    assert client.post(f"{base}/forms", json={"title": "x"}).status_code == 403   # a session without a task
+
+
+def test_agent_prompt_names_the_session_token(client, db):
+    from app.plugins import hooks
+
+    assert "$AFTERTIME_SESSION_TOKEN" in hooks.agent_prompt(db, {"task_id": 777001}, {"contour": "dev", "access": "write"})[0]

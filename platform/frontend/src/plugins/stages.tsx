@@ -107,6 +107,17 @@ export function StagesPanel({ sessionId, onClose, onError, onTaskClosed }: {
       await load();
     } catch (error) { onError(String((error as Error).message || error)); } finally { setBusy(""); }
   };
+  // 0.10.0 (hooks, вимога користувача 01.12): «Оновити дані задачі» - the status of the task is read from Bitrix24 now; a task
+  // the creator returned to rework goes back to «Розробка» (a background check does the same once in 5 minutes)
+  const [synced, setSynced] = useState<Row | null>(null);
+  const sync = async () => {
+    setBusy("sync");
+    try {
+      setSynced({ ...(await send(`/sessions/${sessionId}/sync`, {})), at: new Date().toISOString() });
+      onTaskClosed?.();
+      await load();
+    } catch (error) { onError(String((error as Error).message || error)); } finally { setBusy(""); }
+  };
   const pending: Row[] = data?.time_pending || [];
   const preview: Row = data?.close_preview || {};
   return <aside className="agent-info stages-panel" aria-label="Стадії задачі">
@@ -114,10 +125,14 @@ export function StagesPanel({ sessionId, onClose, onError, onTaskClosed }: {
       <b>Стадії</b>
       {data?.task_id ? <small className="muted">#{data.task_id}</small> : null}
       <span className="spacer" />
-      <button className="link close" onClick={load} title="Оновити" aria-label="Оновити стадії">↻</button>
+      <button className="link close" onClick={sync} disabled={!!busy} title="Оновити дані задачі з Bitrix24 (статус; повернуту на доопрацювання задачу - знову в «Розробку»)"
+        aria-label="Оновити дані задачі">{busy === "sync" ? "…" : "↻"}</button>
       <button className="link close" onClick={onClose} title="Сховати панель" aria-label="Сховати панель стадій">✕</button>
     </header>
     <div className="agent-info-scroll">
+      {synced && <p className="plugin-note">{synced.returned ? "Постановник повернув задачу на доопрацювання - стадія «Розробка» знову в роботі."
+        : synced.checked ? (synced.status == null ? `Статус задачі в Bitrix24 не прочитано: ${synced.problem || "немає відповіді"}.` : `Статус задачі в Bitrix24: «${synced.status_title || synced.status}».`)
+        : "Дані оновлено."} <small className="muted">{at(synced.at)}</small></p>}
       {problem && <p className="plugin-note">{problem.includes("вимкнений") ? "Плагін «Хуки задач» вимкнений («Розробка → Плагіни»)." : problem}</p>}
       {!data && !problem && <p className="plugin-note">Завантаження…</p>}
       {data && <ol className="stages-line">{data.stages.map((stage: Row, index: number) => {

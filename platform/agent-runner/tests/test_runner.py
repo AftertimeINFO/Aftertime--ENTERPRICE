@@ -265,6 +265,7 @@ def test_turn_runs_with_options_and_approval():
     assert options.system_prompt["append"] == "контур" and sdk.ClaudeSDKClient.last.prompt == "Зроби"
     assert options.effort == "max" and options.fallback_model == "claude-sonnet-5-5" and options.max_budget_usd == 2.5
     assert options.thinking == {"type": "adaptive", "display": "summarized"} and not hasattr(options, "cli_path")
+    assert options.max_buffer_size == 64 * 1024 * 1024  # 0.9.2: a stream line over 1 MB does not fail the turn
     assert body["status"] == "done" and body["sdk_session_id"] == "sdk-1" and body["cost_usd"] == 0.12
     assert api.finished == body
     kinds = [event["kind"] for event in api.events]

@@ -417,6 +417,50 @@ def test_permission_engine_api(api):
     assert client.delete(f"{base}/policy/rules/{rule['id']}").json() == {"deleted": rule["id"]}
 
 
+def test_grants_of_a_request_and_of_a_task(api):
+    """1.63.0 (вимога користувача 02.12): «Дозволити все в цьому запиті» lasts until the turn ends, «… для задачі» - for
+    every session of the task until revoked; questions, the plan and dangerous EDT still go to a person."""
+    client, db = api
+    base = "/api/v1/plugins/agents"
+    db.execute(__import__("sqlalchemy").text("DELETE FROM agent_rules"))
+    db.commit()
+    session = client.post(f"{base}/sessions", json={"prompt": "x", "contour": "qa", "mode": "default", "title": "G"}).json()
+    turn = client.post(f"{base}/runner/claim").json()
+    make = {"tool": "Bash", "input": {"command": "make build"}}
+    asked = client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json=make).json()
+    assert asked["decision"] == "ask"
+    first = client.post(f"{base}/runner/turns/{turn['turn_id']}/approvals", json={**make, "tool_use_id": "g1", "policy": asked}).json()
+    second = client.post(f"{base}/runner/turns/{turn['turn_id']}/approvals", json={**make, "tool_use_id": "g2", "policy": asked}).json()
+    plan = client.post(f"{base}/runner/turns/{turn['turn_id']}/approvals", json={"tool": "ExitPlanMode", "tool_use_id": "g3", "input": {"plan": "p"}}).json()
+    views = {item["id"]: item for item in client.get(f"{base}/sessions/{session['id']}").json()["approvals"]}
+    assert views[first["id"]]["grantable"] is True and views[plan["id"]]["grantable"] is False
+    done = client.post(f"{base}/approvals/{first['id']}", json={"decision": "allow", "grant": "turn"}).json()
+    assert done["status"] == "allow" and done["grant"]["scope"] == "turn" and done["released"] == 1
+    detail = client.get(f"{base}/sessions/{session['id']}").json()
+    assert [item["id"] for item in detail["approvals"]] == [plan["id"]]  # the plan still waits for a person
+    assert [grant["scope"] for grant in detail["grants"]] == ["turn"]
+    now = client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json={"tool": "Bash", "input": {"command": "make test"}}).json()
+    assert now["decision"] == "allow" and now["layer"] == "дозвіл людини"
+    assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json={"tool": "Bash", "input": {"command": "git push origin main"}}).json()["decision"] == "deny"
+    assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json={"tool": "mcp__edt__update_database", "input": {}}).json()["decision"] != "allow"
+    client.post(f"{base}/runner/turns/{turn['turn_id']}/finish", json={"status": "done"})
+    assert client.get(f"{base}/sessions/{session['id']}").json()["grants"] == []  # ended with the request
+
+    client.post(f"{base}/sessions/{session['id']}/messages", json={"prompt": "y", "mode": "default"})
+    turn = client.post(f"{base}/runner/claim").json()
+    assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json=make).json()["decision"] == "ask"
+    one = client.post(f"{base}/runner/turns/{turn['turn_id']}/approvals", json={**make, "tool_use_id": "g4", "policy": asked}).json()
+    assert client.post(f"{base}/approvals/{one['id']}", json={"decision": "allow", "grant": "task"}).json()["grant"]["scope"] == "task"
+    client.post(f"{base}/runner/turns/{turn['turn_id']}/finish", json={"status": "done"})
+    assert [grant["scope"] for grant in client.get(f"{base}/sessions/{session['id']}").json()["grants"]] == ["task"]  # outlives the request
+    client.post(f"{base}/sessions/{session['id']}/messages", json={"prompt": "z", "mode": "default"})
+    turn = client.post(f"{base}/runner/claim").json()
+    assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json=make).json()["decision"] == "allow"
+    assert client.delete(f"{base}/sessions/{session['id']}/grants/task").json() == {"revoked": "task"}
+    assert client.post(f"{base}/runner/turns/{turn['turn_id']}/decide", json=make).json()["decision"] == "ask"
+    assert client.delete(f"{base}/sessions/{session['id']}/grants/task").status_code == 404
+
+
 PNG_1PX = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
 

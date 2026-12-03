@@ -38,6 +38,18 @@ def test_discover_builtin_and_broken(tmp_path):
     assert any("уже зайнятий" in e for e in found["twin"].errors)
 
 
+@pytest.fixture(autouse=True)
+def _isolated_secret_store():
+    """1.93.0: the values of secrets go to the store of the stand (OpenBao since 1.67.0): a test writing the webhook of
+    devportal there replaced the real one (03.12, versions 2-4 of plugin.devportal.webhook). The tests keep values in the
+    database rows only - the rows are saved and restored by the test, the store of the stand is never touched."""
+    from app import secret_store
+
+    secret_store.set_backend(secret_store.PROVIDERS["database"]())
+    yield
+    secret_store.set_backend(None)
+
+
 def _app() -> FastAPI:
     app = FastAPI()
     plugins.install(app, "1.10.0")

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.db import SessionLocal, get_db
 from app.models import LabPipelineDefinition, LabPipelineJob, LabPipelineRun, LabSecret, LabServiceCheck
+from app import secret_store
 from app.services import gitlab, pipelines
 
 router = APIRouter(prefix="/api/v1/lab", tags=["pipelines"])
@@ -28,8 +29,7 @@ def _now() -> datetime:
 
 
 def _secret(db: Session, name: str) -> str | None:
-    row = db.get(LabSecret, name)
-    return row.value if row else None
+    return secret_store.get(db, name)       # 1.67.0
 
 
 def _definition(db: Session) -> LabPipelineDefinition | None:

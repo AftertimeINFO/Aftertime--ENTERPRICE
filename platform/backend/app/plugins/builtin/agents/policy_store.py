@@ -95,8 +95,12 @@ def scratch_roots(db: Session, settings: dict[str, Any], reported: list[str] | N
 
 def decide(db: Session, settings: dict[str, Any], profile: dict[str, Any], tool: str, tool_input: Any, *, cwd: str | None = None,
            files: dict[str, str] | None = None, temp: list[str] | None = None, session_id: str | None = None,
-           turn_id: str | None = None, log: bool = True, work_dir: str | None = None) -> dict[str, Any]:
-    """Decides one call with the stored rules and the contour profile; logs it and counts the rules that decided."""
+           turn_id: str | None = None, log: bool = True, work_dir: str | None = None,
+           grant: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Decides one call with the stored rules and the contour profile; logs it and counts the rules that decided.
+
+    ``grant`` (1.63.0): a person allowed everything for the request or the task - a call the engine asks about goes
+    through (``policy.grant_covers``), a denial stays a denial."""
     ensure_seeds(db)
     rules = [rule_view(rule) for rule in db.scalars(select(AgentRule).where(AgentRule.enabled.is_(True)))]
     # the plugin setting «Схвалювати без питання» keeps working as a rule of its own
@@ -108,6 +112,10 @@ def decide(db: Session, settings: dict[str, Any], profile: dict[str, Any], tool:
                            scratch=list(dict.fromkeys(([work_dir] if work_dir else []) + scratch_roots(db, settings, temp)
                                                       + ([str(settings["task_root"])] if settings.get("task_root") else []))),
                            cwd=cwd, files=files)
+    if grant and result["decision"] == "ask" and policy.grant_covers(tool):
+        reason = f"{grant.get('title') or 'дозвіл людини на всі операції'}"
+        result = {**result, "decision": "allow", "layer": "дозвіл людини", "reason": reason, "rule_id": None, "rule": None,
+                  "steps": result["steps"] + [policy.step("дозвіл людини", tool, "allow", reason)], "suggest": []}
     if log:
         used = {item["rule_id"] for item in result["steps"] if item.get("rule_id")}
         if used:

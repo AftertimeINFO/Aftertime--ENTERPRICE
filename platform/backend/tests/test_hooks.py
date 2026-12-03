@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app import plugins
+from app import plugins, secret_store
 from app.api.agent import require_agent
 from app.db import engine as db_engine, get_db
 from app.models import CenterSnapshot, LabAgent, LabPipelineJob
@@ -27,8 +27,18 @@ def asked_body(url: str, version: str) -> dict:
 URL = "http://127.0.0.1:8000/api/v1/plugins/hooks/sessions/s-1/run/update"
 
 
+def no_webhook(monkeypatch):
+    """1.67.0: the webhook of Bitrix24 comes from the secret store; the tests see none."""
+    real = secret_store.get
+    monkeypatch.setattr(secret_store, "get", lambda db, name: None if name == "plugin.devportal.webhook" else real(db, name))
+
+
 def test_request_of_the_agent_is_recognised():
     assert engine.requested_hook("Bash", {"command": f'curl -s -X POST "{URL}" -d \'{{"version": "1.2.3.4"}}\''}) == ("s-1", "update")
+    # 1.65.0: the token of the session in the command (an environment variable, not a substitution)
+    assert engine.requested_hook("Bash", {"command": f'curl -s -X POST "{URL}"{engine.AUTH} -H "Content-Type: application/json" -d \'{{}}\''}) == ("s-1", "update")
+    assert "$AFTERTIME_SESSION_TOKEN" in engine.prompt("s-1", "http://127.0.0.1:8000/api/v1", [
+        {"id": "update", "title": "Оновлення", "event": "request", "actions": [{"type": "edt_update"}]}])
     assert engine.requested_hook("Bash", {"command": f'curl -s -X POST "{URL}" -d \'{{"summary": "a; b | c"}}\''}) == ("s-1", "update")
     assert engine.requested_hook("PowerShell", {"command": f"Invoke-RestMethod -Method Post -Uri '{URL}' -Body '{{}}'"}) == ("s-1", "update")
     for command in (f'curl -X POST "{URL}"; rm -rf x', f'curl -X POST "{URL}" -d "$(cat x)"', f'curl -X POST "{URL}" > out',
@@ -192,7 +202,7 @@ def hooks_api(monkeypatch):
 def test_stages_of_a_task(hooks_api, monkeypatch):
     client, db, fake = hooks_api
     agents, base = "/api/v1/plugins/agents", "/api/v1/plugins/hooks"
-    monkeypatch.setattr("app.plugins.builtin.agents.backend.LabSecret", LabPipelineJob)  # no webhook: the task is not read
+    no_webhook(monkeypatch)  # no webhook: the task is not read
     session = client.post(f"{agents}/sessions", json={"prompt": "Зроби", "contour": "dev", "task_id": 26090, "title": "T"}).json()
     # «Розробка»: the session for a task moves the task to the stage of development
     stages = client.get(f"{base}/sessions/{session['id']}/stages").json()
@@ -340,6 +350,21 @@ def test_stages_of_a_task(hooks_api, monkeypatch):
     assert archive["state"] == "control" and archive["available"] is False and "Затвердити" in archive["note"]
     refused = client.post(f"{base}/sessions/{sid}/archive", json={})
     assert refused.status_code == 409 and "Очікує на контроль" in refused.json()["detail"]
+    # 0.10.0 (вимога користувача 01.12): the creator returned the task to rework - «Оновити дані задачі» (or the background
+    # check) reads Bitrix24 at once and the task is in «Розробка» again, here and in Bitrix24
+    fake.status, fake.stage = 2, 3414
+    synced = client.post(f"{base}/sessions/{sid}/sync", json={}).json()
+    assert synced["returned"] is True and synced["status"] == 2 and fake.stage == 3413
+    by_id = {s["id"]: s for s in client.get(f"{base}/sessions/{sid}/stages").json()["stages"]}
+    assert by_id["development"]["state"] == "active" and by_id["close"]["state"] != "success"
+    assert by_id["archive"]["state"] == "pending" and by_id["archive"]["available"] is False
+    assert client.post(f"{base}/sessions/{sid}/sync", json={}).json()["checked"] is False  # nothing waits for the creator now
+    notices = [e["data"]["text"] for e in client.get(f"{agents}/sessions/{session['id']}").json()["events"] if e["kind"] == "notice"]
+    assert any("повернув задачу на доопрацювання" in text for text in notices)
+    started = client.post(f"{base}/sessions/{sid}/run/close?by=person", json={"summary": "Доопрацьовано"}).json()
+    assert client.get(f"{base}/runs/{started['id']}").json()["status"] == "success" and fake.status == 4
+    hooks_backend.APPROVAL.clear()
+    assert client.post(f"{base}/sessions/{sid}/sync", json={}).json()["returned"] is False
     fake.status = 5  # the creator pressed «Затвердити»; the panel reads Bitrix24 again after APPROVAL_SECONDS
     hooks_backend.APPROVAL.clear()
     archive = next(s for s in client.get(f"{base}/sessions/{sid}/stages").json()["stages"] if s["id"] == "archive")
@@ -369,7 +394,7 @@ def test_versions_of_a_shared_update():
 def test_one_update_for_several_tasks(hooks_api, monkeypatch):
     client, db, fake = hooks_api
     agents, base = "/api/v1/plugins/agents", "/api/v1/plugins/hooks"
-    monkeypatch.setattr("app.plugins.builtin.agents.backend.LabSecret", LabPipelineJob)
+    no_webhook(monkeypatch)  # no webhook: the task is not read
     first, second, third = (client.post(f"{agents}/sessions", json={"prompt": "Зроби", "contour": "dev", "task_id": task,
                                                                      "title": f"T{task}"}).json() for task in (26126, 26128, 26129))
     for session in (first, second, third):

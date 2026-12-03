@@ -22,6 +22,9 @@ export type AgentInfo = {
   workDir?: string | null;
   turns: number;
   runner?: string | null;
+  /** 1.61.0: the plans of the session (ExitPlanMode calls of the conversation) and the plan waiting for a decision */
+  plans?: Row[];
+  planApproval?: Row | null;
 };
 
 /** What the panel shows, from the session detail and its events (the last init of Claude Code, the last context size). */
@@ -44,7 +47,7 @@ export function contextShare(tokensUsed: number | null, windowSize = CONTEXT_WIN
 
 const WIDTHS = "aftertime.agents.tab-widths";
 export const PANEL_MIN = 260;
-const DEFAULT_WIDTHS: Record<string, number> = { task: 420, info: 300, stages: 340 };
+const DEFAULT_WIDTHS: Record<string, number> = { task: 420, info: 300, stages: 340, plan: 560 };
 
 export function storedWidths(): Record<string, number> {
   try { return { ...DEFAULT_WIDTHS, ...JSON.parse(window.localStorage.getItem(WIDTHS) || "{}") }; } catch { return { ...DEFAULT_WIDTHS }; }
@@ -84,21 +87,31 @@ export function PanelSplitter({ label, width, onWidth, onReset }: { label: strin
     title="Перетягніть, щоб змінити ширину (подвійний клік - типова ширина)" onPointerDown={start} onKeyDown={key} onDoubleClick={onReset} />;
 }
 
-/** The toggle icons of the side panels (top right of the agent tab). */
-export function PanelToggles({ task, info, hasTask, onTask, onInfo, stages, onStages }: {
+/**
+ * The toggle icons of the side panels (top right of the agent tab). 1.61.0: always the same four icons in the same
+ * order (a panel not available yet - the icon is disabled), so they never move when a panel or the task appears.
+ */
+export function PanelToggles({ task, info, hasTask, onTask, onInfo, stages, onStages, plan, hasPlan, planWaiting, onPlan }: {
   task: boolean; info: boolean; hasTask: boolean; onTask: () => void; onInfo: () => void;
   /** 1.32.0: the panel «Стадії» (plugin «Хуки задач») - only for a session with a task */
   stages?: boolean; onStages?: () => void;
+  /** 1.61.0: the panel «План» - the plan of the agent, also after it was approved */
+  plan?: boolean; hasPlan?: boolean; planWaiting?: boolean; onPlan?: () => void;
 }) {
   return <span className="agents-panel-toggles" role="group" aria-label="Бічні панелі">
-    {hasTask && onStages && <button type="button" className={`icon-toggle ${stages ? "on" : ""}`} aria-pressed={!!stages} onClick={onStages}
-      title={stages ? "Сховати стадії задачі" : "Показати стадії задачі (Розробка, Оновлення, Закриття)"} aria-label="Панель стадій">
+    <button type="button" className={`icon-toggle ${plan ? "on" : ""} ${planWaiting ? "attn" : ""}`} aria-pressed={!!plan} onClick={onPlan}
+      disabled={!hasPlan || !onPlan} aria-label="Панель плану"
+      title={!hasPlan ? "Агент ще не пропонував плану" : planWaiting ? "План чекає вашого схвалення" : plan ? "Сховати план" : "Показати план агента"}>
+      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5 2.5h6M5.5 1.5h5v2h-5z M3 2.5h1.5M11.5 2.5H13v12H3v-12" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /><path d="M5 7l1 1 2-2M5 11l1 1 2-2M9.5 7.5h2M9.5 11.5h2" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" /></svg>
+    </button>
+    <button type="button" className={`icon-toggle ${stages ? "on" : ""}`} aria-pressed={!!stages} onClick={onStages} disabled={!hasTask || !onStages}
+      title={!hasTask ? "Сесія без задачі: стадій немає" : stages ? "Сховати стадії задачі" : "Показати стадії задачі (Розробка, Оновлення, Закриття)"} aria-label="Панель стадій">
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="3" cy="3.5" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="3" cy="8" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><circle cx="3" cy="12.5" r="1.6" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M3 5.1v1.3M3 9.6v1.3M6.5 3.5h7M6.5 8h7M6.5 12.5h5" stroke="currentColor" strokeWidth="1.3" /></svg>
-    </button>}
-    {hasTask && <button type="button" className={`icon-toggle ${task ? "on" : ""}`} aria-pressed={task} onClick={onTask}
-      title={task ? "Сховати задачу" : "Показати задачу"} aria-label="Панель задачі">
+    </button>
+    <button type="button" className={`icon-toggle ${task ? "on" : ""}`} aria-pressed={task} onClick={onTask} disabled={!hasTask}
+      title={!hasTask ? "Сесія без задачі Bitrix24" : task ? "Сховати задачу" : "Показати задачу"} aria-label="Панель задачі">
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M4 1.5h5.5L13 5v9.5H4z M9.5 1.5V5H13 M6 8h5M6 10.5h5M6 13h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" /></svg>
-    </button>}
+    </button>
     <button type="button" className={`icon-toggle ${info ? "on" : ""}`} aria-pressed={info} onClick={onInfo}
       title={info ? "Сховати відомості про агента" : "Показати відомості про агента"} aria-label="Панель агента">
       <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.3" /><path d="M10 2.5v11M11.8 5.5h1M11.8 7.5h1M11.8 9.5h1" stroke="currentColor" strokeWidth="1.3" /></svg>

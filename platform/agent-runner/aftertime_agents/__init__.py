@@ -1,3 +1,3 @@
 """Runner of Aftertime agents (Claude Agent SDK) on the host; see docs/developer-portal.md."""
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"

@@ -6,6 +6,7 @@ import "bpmn-js/dist/assets/bpmn-js.css";
 import "bpmn-js/dist/assets/bpmn-font/css/bpmn.css";
 import { api, type Row } from "./api";
 import { needsSvgRepair, svgStatusLabel } from "./bpmnSvg";
+import { fitViewport } from "./bpmnFit";
 import { acceptsTestPhase, phaseOptions } from "./testBindings";
 import { E2ePanel, type ReplayRequest, type ScreenView } from "./E2ePanel";
 import { ScreenWorkspace } from "./ScreenWorkspace";
@@ -96,7 +97,7 @@ export function BpmnEditor({ workflow, immutable, onSaved, onValidation, onError
     // The diagram shares the field with the machine screen: refit it whenever the split changes.
     if (!editor.current || !ready || !shown) return;
     const canvas = editor.current.get("canvas");
-    window.setTimeout(() => { canvas.resized(); canvas.zoom("fit-viewport"); }, 0);
+    window.setTimeout(() => { canvas.resized(); fitViewport(canvas); }, 0);
   }, [showScreen, ready, shown]);
   useEffect(() => { api.testBindings().then(setBindings).catch(() => setBindings([])); }, []);
 
@@ -109,7 +110,7 @@ export function BpmnEditor({ workflow, immutable, onSaved, onValidation, onError
     let alive = true;
     instance.importXML(workflow.version.bpmn_xml).then(async ({ warnings }: any) => {
       if (!alive) return;
-      instance.get("canvas").zoom("fit-viewport");
+      fitViewport(instance.get("canvas"));
       setReady(true);
       if (warnings?.length) onError(warnings.map((item: any) => item.message || String(item)).join(" · "));
       if (needsSvgRepair(workflow.presentation)) {
@@ -250,7 +251,7 @@ export function BpmnCollaboration({ xml }: { xml: string }) {
   useEffect(() => {
     if (!container.current || !xml) return;
     const viewer: any = new NavigatedViewer({ container: container.current });
-    viewer.importXML(xml).then(() => viewer.get("canvas").zoom("fit-viewport")).catch(() => {});
+    viewer.importXML(xml).then(() => fitViewport(viewer.get("canvas"))).catch(() => {});
     return () => viewer.destroy();
   }, [xml]);
   return <div className="bpmn-collaboration"><header><small>BPMN 2.0 · COLLABORATION</small><b>Взаємодія організацій</b><span>Message Flow з’єднує окремі pools; відкрийте процес із таблиці для редагування.</span></header><div ref={container} /></div>;

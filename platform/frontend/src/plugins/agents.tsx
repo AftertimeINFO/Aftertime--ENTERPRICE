@@ -1,18 +1,20 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Row } from "../api";
 import {
-  MODE_TITLES, STATUS_TITLES, agentQuestions, answerText, describeTool, groupTranscript, systemLine, tokens, toolTitle, transcript, usd,
+  MODE_TITLES, STATUS_TITLES, agentQuestions, answerText, describeTool, groupTranscript, setCostCurrency, systemLine, tokens, toolTitle, transcript, usd,
   type TranscriptBlock, type TranscriptItem,
 } from "./agentTranscript";
 import { AgentInfoPanel, type AgentInfo, PanelSplitter, PanelToggles, agentInfo, clampWidth, keepWidths, storedWidths } from "./agentInfo";
 import { StagesPanel } from "./stages";
 import { TaskDetail } from "./devportal";
 import { TASK_CONTROL, sessionWait, waitTitle, type AgentMark } from "./devTasks";
+import { RunnerStatsButton } from "./runnerStats";
 import { pluginGet, pluginSend, type PluginViewProps } from "./pluginApi";
 import { renderNote } from "./vaultMarkdown";
 import { MessageImages, PendingImages, useDraftText, useImageAttach } from "./agentImages";
 import { usePluginPanels } from "./TaskPanels";
 import { ErrorBoundary } from "../ui";
+import { useTaskType } from "./taskType";
 
 /**
  * Plugin «Агенти ШІ» (agents 0.1.0, Aftertime 1.12.0; layout 1.14.1): agent sessions per Bitrix24 task, like the
@@ -55,7 +57,7 @@ export function AgentSessionsView({ plugin, get, onError, openView, openTab, sta
     if (showArchived) query.set("archived", "true");
     return get<Row[]>(`/sessions?${query}`).then(setSessions).catch((error) => onError(String(error.message || error)));
   }, [get, taskFilter, showArchived, onError]);
-  const loadRunner = useCallback(() => get<Row>("/runner").then(setRunner).catch(() => setRunner(null)), [get]);
+  const loadRunner = useCallback(() => get<Row>("/runner").then((row) => { setCostCurrency(row?.currency); setRunner(row); }).catch(() => setRunner(null)), [get]);
 
   useEffect(() => { get<Row[]>("/contours").then(setContours).catch((error) => onError(String(error.message || error))); }, [get, onError]);
   useEffect(() => { if (creating) get<Row>("/connections").then(setConnections).catch((error) => onError(String(error.message || error))); }, [get, onError, creating]);
@@ -136,6 +138,7 @@ function RunnerStatus({ runner, openSetup }: { runner: Row | null; openSetup: ()
       <span title={live.map((item) => `${item.runner}: ${item.os_user || "?"}@${item.host || "?"}`).join("\n")}>
         {live.length ? `Ранер: ${live.map((item) => item.runner).join(", ")}` : "Ранер не на зв'язку"}
       </span>
+      <RunnerStatsButton compact />
       <button className="icon" onClick={openSetup} title="Налаштування агентів" aria-label="Налаштування агентів">⚙</button>
     </div>
     <small>у черзі {runner.queued || 0} · працює {runner.running || 0}{runner.default_connection ? ` · ${runner.default_connection}` : ""}</small>
@@ -271,11 +274,17 @@ export function AgentSessionTab({ sessionId, onError, onTitle, onOpenTab, onMark
   // 1.32.0: the panel «Стадії» (plugin «Хуки задач»): what Aftertime did at each stage of the task
   const [stagesOpen, setStagesOpen] = useState(storedTabStages);
   const showStages = (next: boolean) => { setStagesOpen(next); try { window.localStorage.setItem(TAB_STAGES, next ? "1" : "0"); } catch { /* not kept: fine */ } };
+  // 1.61.0: the panel «План» - right of the conversation, the whole height; opens itself when a plan waits for a decision
+  const [planOpen, setPlanOpen] = useState(storedTabPlan);
+  const showPlan = (next: boolean) => { setPlanOpen(next); try { window.localStorage.setItem(TAB_PLAN, next ? "1" : "0"); } catch { /* not kept: fine */ } };
+  const [refresh, setRefresh] = useState(0);
+  const pendingPlan = info?.planApproval?.id ? String(info.planApproval.id) : "";
+  useEffect(() => { if (pendingPlan) setPlanOpen(true); }, [pendingPlan]);
   const [widths, setWidths] = useState(storedWidths);
   const width = (key: string, value: number) => setWidths((now) => { const next = { ...now, [key]: value }; keepWidths(next); return next; });
   useEffect(() => { // a window made narrower keeps the panels within it
     const fit = () => setWidths((now) => ({ task: clampWidth(now.task, window.innerWidth), info: clampWidth(now.info, window.innerWidth),
-      stages: clampWidth(now.stages, window.innerWidth) }));
+      stages: clampWidth(now.stages, window.innerWidth), plan: clampWidth(now.plan, window.innerWidth) }));
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, []);
@@ -314,15 +323,26 @@ export function AgentSessionTab({ sessionId, onError, onTitle, onOpenTab, onMark
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const left = task && aside;
   const stagesOn = !!task && stagesOpen;
-  const columns = ["minmax(0, 1fr)", ...(left ? ["6px", `${widths.task}px`] : []), ...(stagesOn ? ["6px", `${widths.stages}px`] : []),
+  const hasPlan = !!(info?.plans?.length || info?.planApproval);
+  const planOn = hasPlan && planOpen;
+  const columns = ["minmax(0, 1fr)", ...(planOn ? ["6px", `${widths.plan}px`] : []), ...(left ? ["6px", `${widths.task}px`] : []), ...(stagesOn ? ["6px", `${widths.stages}px`] : []),
     ...(infoOpen ? ["6px", `${widths.info}px`] : [])].join(" ");
   const toggles = <PanelToggles task={!!left} info={infoOpen} hasTask={!!task} onTask={() => showAside(!aside)} onInfo={() => showInfo(!infoOpen)}
-    stages={stagesOn} onStages={() => showStages(!stagesOpen)} />;
+    stages={stagesOn} onStages={() => showStages(!stagesOpen)}
+    plan={planOn} hasPlan={hasPlan} planWaiting={!!pendingPlan} onPlan={() => showPlan(!planOn)} />;
+  // 1.61.0: the icons are pinned to the top right corner of the tab, not to the toolbar of the conversation - opening
+  // the task or another panel no longer moves (or wraps) them
   return <div className="plugin-view agents-view agents-fill agents-tab-page panels" style={{ gridTemplateColumns: columns }}>
+    <div className="agents-tab-toggles">{toggles}</div>
     <div className="agents-tab-main">
       <SessionPane key={sessionId} id={sessionId} inTab get={get} send={send} contours={contours} onError={onError}
-        onOpen={open} onChanged={() => {}} onSession={onSession} taskAside={!!left} onInfo={setInfo} headerExtra={toggles} />
+        onOpen={open} onChanged={() => {}} onSession={onSession} taskAside={!!left} onInfo={setInfo}
+        planAside refresh={refresh} onPlan={() => showPlan(true)} />
     </div>
+    {planOn && <PanelSplitter label="План" width={widths.plan} onWidth={(value) => width("plan", value)} onReset={() => width("plan", 560)} />}
+    {planOn && <PlanPanel info={info} onClose={() => showPlan(false)}
+      onDecide={(approval, body) => send(`/approvals/${approval}`, body).then(() => setRefresh((value) => value + 1))
+        .catch((error) => onError(String(error.message || error)))} />}
     {left && <PanelSplitter label="Задача" width={widths.task} onWidth={(value) => width("task", value)} onReset={() => width("task", 420)} />}
     {left && <TaskDetail key={task.id} task={task} get={tasks} onError={onError} onClose={() => showAside(false)} closeTitle="Сховати задачу" />}
     {stagesOn && <PanelSplitter label="Стадії" width={widths.stages} onWidth={(value) => width("stages", value)} onReset={() => width("stages", 340)} />}
@@ -342,7 +362,10 @@ function limitUse(limits?: Row): string {
 /** 1.22.0: the limits of the Claude account of the session (from rate_limit_event of Claude Code). */
 function LimitStrip({ limits, connection, onRelease }: { limits?: Row; connection?: string; onRelease?: (connection: string) => void }) {
   const windows: Row[] = limits?.windows || [];
-  if (!windows.some((item) => !item.unknown) && !limits?.blocked_until) return null;
+  // 1.76.0: the strip is always shown - its button opens «Статистика ранера» even before Claude Code reported a limit
+  if (!windows.some((item) => !item.unknown) && !limits?.blocked_until) return <div className="agent-limits" role="status" aria-label="Ліміти Claude">
+    <span className="agent-limits-title">Ліміти Claude</span><span className="agent-limit unknown">немає даних</span><RunnerStatsButton compact />
+  </div>;
   const at = (value?: string) => value ? new Date(value).toLocaleString("uk-UA", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
   return <div className={`agent-limits ${limits?.blocked_until ? "blocked" : ""}`} role="status" aria-label="Ліміти Claude">
     <span className="agent-limits-title">Ліміти Claude</span>
@@ -361,11 +384,14 @@ function LimitStrip({ limits, connection, onRelease }: { limits?: Row; connectio
     {limits?.blocked_until && <span className="agent-limit rejected">Вичерпано: продовження о {at(limits.blocked_until)}</span>}
     {limits?.blocked_until && connection && onRelease && <button className="agent-limit-retry" onClick={() => onRelease(connection)}
       title="Ліміт спільний з іншими клієнтами облікового запису Claude і міг уже відновитися: відпустити чергу зараз. Якщо ліміт ще діє, хід знову стане в чергу до скидання">Спробувати зараз</button>}
+    <RunnerStatsButton compact />
   </div>;
 }
 
 const TAB_INFO = "aftertime.agents.tab-info";
 const storedTabInfo = () => { try { return window.localStorage.getItem(TAB_INFO) === "1"; } catch { return false; } };
+const TAB_PLAN = "aftertime.agents.tab-plan";
+const storedTabPlan = () => { try { return window.localStorage.getItem(TAB_PLAN) === "1"; } catch { return false; } };
 const TAB_STAGES = "aftertime.agents.tab-stages";
 const storedTabStages = () => { try { return window.localStorage.getItem(TAB_STAGES) === "1"; } catch { return false; } };
 const TAB_TASK = "aftertime.agents.tab-task";
@@ -373,11 +399,14 @@ const storedTabTask = () => { try { return window.localStorage.getItem(TAB_TASK)
 const TASK_OPEN = "aftertime.agents.task-open";
 const storedTaskOpen = () => { try { return window.localStorage.getItem(TASK_OPEN) !== "0"; } catch { return true; } };
 
-function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOpenTab, onTitle, onSession, onInfo, headerExtra, taskAside = false, inTab = false }: {
+function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOpenTab, onTitle, onSession, onInfo, headerExtra, taskAside = false, inTab = false,
+  planAside = false, refresh = 0, onPlan }: {
   id: string; get: PluginViewProps["get"]; send: ReturnType<typeof pluginSend>; contours: Row[];
   onError: (message: string) => void; onOpen: (id: string, title?: string) => void; onChanged: () => void;
   onOpenTab?: (id: string, title: string) => void; onTitle?: (title: string) => void; inTab?: boolean;
   onSession?: (session: Row) => void; taskAside?: boolean; onInfo?: (info: AgentInfo) => void; headerExtra?: ReactNode;
+  /** 1.61.0: the plan is shown in the panel «План» of the tab, not in the dock above the composer */
+  planAside?: boolean; refresh?: number; onPlan?: () => void;
 }) {
   const [detail, setDetail] = useState<Row | null>(null);
   const [events, setEvents] = useState<Row[]>([]);
@@ -397,6 +426,7 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
       last.current = data.events[data.events.length - 1].seq;
       setEvents((all) => [...all, ...data.events]);
     }
+    setCostCurrency(data?.currency); // 1.77.0: the cost in the currency of the settings
     setDetail(data);
     return data;
   }), [get, id]);
@@ -411,10 +441,45 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
     tick();
     return () => { stopped = true; window.clearTimeout(timer); };
   }, [load, onError]);
+  useEffect(() => { if (refresh) load().catch(() => undefined); }, [refresh]); // eslint-disable-line react-hooks/exhaustive-deps
   const toBottom = useCallback(() => { const el = chat.current; if (el) el.scrollTop = el.scrollHeight; }, []);
+  // 1.75.0: the conversation always opens at its end. A hidden tab of Aftertime (``display: none``) loses its scroll, and
+  // the blocks grow after they are drawn (markdown, pictures, tool calls) - so: the chat shown again goes to the end and
+  // follows it; while it follows, every growth of the content keeps it at the end (scrolled up by hand - it stays).
+  const followRef = useRef(true);
+  followRef.current = following;
+  const watcher = useRef<{ resize: ResizeObserver; children: MutationObserver } | null>(null);
+  const chatRef = useCallback((el: HTMLDivElement | null) => {
+    watcher.current?.resize.disconnect();
+    watcher.current?.children.disconnect();
+    watcher.current = null;
+    chat.current = el;
+    if (!el) return;
+    let shown = el.clientHeight > 0;
+    const end = () => { el.scrollTop = el.scrollHeight; };
+    const resize = new ResizeObserver(() => {
+      const now = el.clientHeight > 0;
+      if (now && !shown) {
+        followRef.current = true;
+        setFollowing(true);
+        end();
+        window.requestAnimationFrame(end);
+      } else if (now && followRef.current) end();
+      shown = now;
+    });
+    resize.observe(el);
+    [...el.children].forEach((child) => resize.observe(child));
+    const children = new MutationObserver((changes) => changes.forEach((change) => change.addedNodes.forEach((node) => {
+      if (node instanceof Element) resize.observe(node);
+    })));
+    children.observe(el, { childList: true });
+    watcher.current = { resize, children };
+    end();
+  }, []);
   useEffect(() => { if (following && tab === "chat") toBottom(); }, [events.length, detail?.approvals?.length, tab, following, toBottom]);
 
   const session: Row | undefined = detail?.session;
+  const taskType = useTaskType(session?.task_id);
   const active = session ? ACTIVE.has(session.status) : false;
   useEffect(() => { if (session?.mode) setMode(session.mode); }, [session?.mode]);
   useEffect(() => { setModel(session?.model || ""); }, [session?.model]);
@@ -426,8 +491,14 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [active]);
-  const blocks = useMemo(() => groupTranscript(transcript(events)), [events]);
-  useEffect(() => { if (detail && onInfo) onInfo(agentInfo(detail, events)); }, [detail, events]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => transcript(events), [events]);
+  const blocks = useMemo(() => groupTranscript(items), [items]);
+  const plans = useMemo(() => items.filter((item) => item.kind === "tool" && item.name === "ExitPlanMode" && item.input?.plan), [items]);
+  useEffect(() => {
+    if (!detail || !onInfo) return;
+    const planApproval = ((detail.approvals || []) as Row[]).find((item) => item.tool === "ExitPlanMode") || null;
+    onInfo({ ...agentInfo(detail, events), plans, planApproval });
+  }, [detail, events, plans]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const act = (task: Promise<unknown>) => task.then(() => { load(); onChanged(); }).catch((error) => onError(String(error.message || error)));
   if (!detail || !session) return <p className="plugin-note">Завантаження сесії…</p>;
@@ -462,7 +533,13 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
     <header className="agent-head">
       <div className="agent-head-title">
         <span className={`agent-pill status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} title={session.waiting || undefined}><span className={`agent-dot status-${session.status} ${sessionWait(session) ? `wait-${sessionWait(session)}` : ""}`} aria-hidden="true" />{STATUS_TITLES[session.status] || session.status}</span>
+        {/* 1.84.0: the type of the task before the title, the link to it in the task manager after */}
+        {taskType && <span className="agent-task-type" style={taskType.color ? { ["--type" as string]: taskType.color } : undefined} title={`Тип задачі: ${taskType.title}`}>{taskType.title}</span>}
         <h3 title={session.title}>{session.title}</h3>
+        {session.task_id && (taskType?.url || session.task_url) && <a className="agent-task-link" href={taskType?.url || session.task_url} target="_blank" rel="noreferrer"
+          title={`Відкрити задачу #${session.task_id} у ${taskType?.source || "Bitrix24"}`} aria-label={`Відкрити задачу #${session.task_id} у ${taskType?.source || "Bitrix24"}`}>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </a>}
         <span className="agent-usage" title={`Підключення: ${session.connection || "—"}`
           + (detail.subscription ? "\nПідписка Claude: це оцінка за цінами API, а не списання - підписка обмежена лімітами" : "")
           + `\nВхідні / вихідні / з кешу: ${tokens(session.input_tokens)} / ${tokens(session.output_tokens)} / ${tokens(session.cache_read_tokens)} токенів`}>
@@ -508,10 +585,15 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
     <LimitStrip limits={detail.limits} connection={session.connection} onRelease={(conn) => act(send(`/limits/${encodeURIComponent(conn)}/release`, {}))} />
     {waiting && <p className="agent-banner warn" role="status">⏳ {waiting.waiting}</p>}
     {session.last_error && !active && <p className="agent-banner error" role="alert">Помилка: {session.last_error}</p>}
+    {/* 1.63.0 (вимога користувача 02.12): «усі операції» a person allowed - seen while in force, taken back here */}
+    {((detail.grants || []) as Row[]).map((grant) => <p key={`${grant.scope}-${grant.turn_id || ""}`} className="agent-banner grant" role="status">
+      ✓ Дозволено {grant.title} - агент не питає дозволу (крім питань, плану, оновлення бази й небезпечних дій EDT)
+      <button onClick={() => act(send(`/sessions/${id}/grants/${grant.scope}${grant.scope === "turn" ? `?turn_id=${grant.turn_id}` : ""}`, undefined, "DELETE"))}>Скасувати</button>
+    </p>)}
     {tab === "chat" && <>
       <TaskPanel session={session} forks={detail.forks || []} onOpen={onOpen} noBody={taskAside} />
       <div className="agent-chat-wrap">
-        <div className="agent-chat" ref={chat} aria-label="Переписка з агентом" onScroll={(event) => { const el = event.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 80); }}>
+        <div className="agent-chat" ref={chatRef} aria-label="Переписка з агентом" onScroll={(event) => { const el = event.currentTarget; if (el.clientHeight > 0) setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 80); }}>
           <OpenCalls.Provider value={new Set((detail.approvals as Row[]).map((item) => String(item.tool_use_id || "")))}>
             <SessionOf.Provider value={id}>
             {blocks.map((block) => block.type === "activity"
@@ -527,7 +609,13 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
       </div>
       {/* 1.19.1: calls waiting for a person are docked above the composer - the buttons stay in sight, the conversation does not move */}
       {(detail.approvals as Row[]).length > 0 && <div className="agent-approvals" aria-label="Чекають вашого рішення">
-        {(detail.approvals as Row[]).map((item) => <ApprovalCard key={item.id} item={item} onDecide={(body) => act(send(`/approvals/${item.id}`, body))} />)}
+        {(detail.approvals as Row[]).map((item) => planAside && item.tool === "ExitPlanMode"
+          // 1.61.0: the plan itself is in the panel «План» on the right (the whole height); here - only where to find it
+          ? <div key={item.id} className="agent-approval agent-plan-note" role="alert">
+            <span className="agent-approval-head">Агент пропонує план · {time(item.created_at)} - схваліть або відхиліть у панелі «План» праворуч</span>
+            {onPlan && <button className="primary" onClick={onPlan}>Показати план</button>}
+          </div>
+          : <ApprovalCard key={item.id} item={item} taskId={session.task_id ? String(session.task_id) : ""} onDecide={(body) => act(send(`/approvals/${item.id}`, body))} />)}
       </div>}
       <QueuePanel turns={held} sessionId={id} events={events} onNow={(turn) => act(send(`/sessions/${id}/turns/${turn.id}/now`))} onEdit={editQueued}
         onDrop={(turn) => act(send(`/sessions/${id}/turns/${turn.id}/cancel`))} />
@@ -702,12 +790,74 @@ function QuestionCard({ item, onDecide }: { item: Row; onDecide: (body: Row) => 
   </div>;
 }
 
-function ApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row) => void }) {
-  if (item.tool === "AskUserQuestion") return <QuestionCard item={item} onDecide={onDecide} />;
-  return <ToolApprovalCard item={item} onDecide={onDecide} />;
+type PlanEntry = { key: string; at: string; plan: string; state: "pending" | "approved" | "denied" | "closed"; note?: string; approval?: Row };
+const PLAN_STATES: Record<PlanEntry["state"], string> = { pending: "чекає схвалення", approved: "схвалено", denied: "відхилено", closed: "без рішення" };
+
+/** 1.61.0: the plans of the session, oldest first: from the conversation and the plan still waiting for a decision. */
+function planEntries(info: AgentInfo | null): PlanEntry[] {
+  const pending = info?.planApproval || null;
+  const pendingCall = String(pending?.tool_use_id || "");
+  const list: PlanEntry[] = ((info?.plans || []) as Row[]).map((item) => {
+    const decision: Row | undefined = item.decision;
+    const waiting = !!pending && pendingCall === String(item.id);
+    const state: PlanEntry["state"] = waiting ? "pending" : decision ? (decision.decision === "allow" ? "approved" : "denied")
+      : item.denied ? "denied" : item.result && !item.result.error ? "approved" : "closed";
+    const note = decision?.decision === "deny" ? decision.message : item.denied || (decision?.mode_after === "acceptEdits" ? "з прийманням правок" : undefined);
+    return { key: String(item.id || item.seq), at: String(item.at || ""), plan: String(item.input?.plan || ""), state, note, approval: waiting && pending ? pending : undefined };
+  });
+  if (pending?.input?.plan && !list.some((entry) => entry.approval)) {
+    list.push({ key: `approval-${pending.id}`, at: String(pending.created_at || ""), plan: String(pending.input.plan), state: "pending", approval: pending });
+  }
+  return list;
 }
 
-function ToolApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row) => void }) {
+/** 1.61.0: the panel «План» - the plan of the agent on the whole height right of the conversation; the decision at the bottom. */
+function PlanPanel({ info, onClose, onDecide }: { info: AgentInfo | null; onClose: () => void; onDecide: (approval: string, body: Row) => Promise<unknown> }) {
+  const entries = useMemo(() => planEntries(info), [info]);
+  const [picked, setPicked] = useState<string>("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pendingKey = entries.find((entry) => entry.state === "pending")?.key || "";
+  useEffect(() => { setPicked(""); setMessage(""); }, [pendingKey, entries.length]); // a new plan - show it
+  const entry = entries.find((item) => item.key === picked) || entries[entries.length - 1];
+  const decide = (body: Row) => {
+    if (!entry?.approval) return;
+    setBusy(true);
+    onDecide(String(entry.approval.id), body).finally(() => setBusy(false));
+  };
+  return <aside className="agent-info agent-plan" aria-label="План">
+    <header>
+      <b>План</b>
+      {entry && <span className={`agent-plan-state ${entry.state}`}>{PLAN_STATES[entry.state]}{entry.note ? `: ${entry.note}` : ""}</span>}
+      <span className="spacer" />
+      {entries.length > 1 && <select value={entry?.key} onChange={(event) => setPicked(event.target.value)} aria-label="Версія плану" title="Плани цієї сесії">
+        {entries.map((item, index) => <option key={item.key} value={item.key}>Версія {index + 1} · {when(item.at)} · {PLAN_STATES[item.state]}</option>)}
+      </select>}
+      <button className="link close" onClick={onClose} title="Сховати план (іконка «План» угорі праворуч відкриє його знову)" aria-label="Сховати панель плану">✕</button>
+    </header>
+    <div className="agent-info-scroll agent-plan-body">
+      {entry ? <Markdown text={entry.plan} /> : <p className="plugin-note">Агент ще не пропонував плану.</p>}
+    </div>
+    {entry?.state === "pending" && <footer className="agent-plan-decide">
+      <input value={message} placeholder="Що змінити в плані (якщо відхиляєте)" aria-label="Що змінити в плані" onChange={(event) => setMessage(event.target.value)} />
+      <div className="agent-actions">
+        <button className="danger" disabled={busy} onClick={() => decide({ decision: "deny", message: message || "План не схвалено" })}>Відхилити</button>
+        <button disabled={busy} onClick={() => decide({ decision: "allow", mode_after: "acceptEdits" })}>Схвалити й приймати правки</button>
+        <button className="primary" disabled={busy} onClick={() => decide({ decision: "allow", mode_after: "default" })}>Схвалити план</button>
+      </div>
+    </footer>}
+  </aside>;
+}
+
+function ApprovalCard({ item, taskId = "", onDecide }: { item: Row; taskId?: string; onDecide: (body: Row) => void }) {
+  if (item.tool === "AskUserQuestion") return <QuestionCard item={item} onDecide={onDecide} />;
+  return <ToolApprovalCard item={item} taskId={taskId} onDecide={onDecide} />;
+}
+
+/** 1.63.0 (вимога користувача 02.12): three ways to allow besides this one call - everything until the agent answers this
+ * request, everything for the task (all its sessions, until taken back), and for ever - this kind of operation on this
+ * resource (a rule, e.g. reading over HTTP from a host and the contour /PROD_SKI_HIRE/). */
+function ToolApprovalCard({ item, taskId = "", onDecide }: { item: Row; taskId?: string; onDecide: (body: Row) => void }) {
   const [message, setMessage] = useState("");
   const plan = item.tool === "ExitPlanMode";
   const policy: Row | null = item.policy || null;
@@ -727,6 +877,9 @@ function ToolApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row)
       : <details className="agent-approval-input"><summary>Параметри виклику ({JSON.stringify(item.input || {}).length} симв.)</summary>
         <pre>{JSON.stringify(item.input, null, 2)}</pre></details>}
     {remember && <RuleDraft draft={remember} drafts={drafts} onChange={setRemember} />}
+    {/* 1.66.0: оновлення бази, видалення, перейменування, гілки, XML-вивантаження - кожен раз окремим рішенням людини */}
+    {!plan && item.grantable === false && item.tool !== "AskUserQuestion" && <small className="agent-policy-why">
+      Небезпечна дія: дозволяється лише цей виклик - загальні й постійні дозволи на неї не діють (директиви DEV).</small>}
     <input value={message} placeholder={plan ? "Що змінити в плані (якщо відхиляєте)" : "Коментар агенту (необов'язково)"} onChange={(event) => setMessage(event.target.value)} />
     <div className="agent-actions">
       <button className="danger" onClick={() => onDecide({ decision: "deny", message: message || (plan ? "План не схвалено" : "") })}>Відхилити</button>
@@ -734,7 +887,15 @@ function ToolApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row)
         <button onClick={() => onDecide({ decision: "allow", mode_after: "acceptEdits" })}>Схвалити й приймати правки</button>
         <button className="primary" onClick={() => onDecide({ decision: "allow", mode_after: "default" })}>Схвалити план</button>
       </> : <>
-        {drafts.length > 0 && !remember && <button onClick={() => setRemember({ ...drafts[0], contour: "*" })} title="Створити правило, щоб надалі такі виклики дозволялись без питання">Дозволити й запам'ятати…</button>}
+        {item.grantable && !remember && <>
+          <button onClick={() => onDecide({ decision: "allow", message, grant: "turn" })}
+            title="Дозволити цей і всі наступні виклики, доки агент не відповість на поточне повідомлення (крім питань, плану, оновлення бази й небезпечних дій EDT)">Дозволити все в цьому запиті</button>
+          <button onClick={() => onDecide({ decision: "allow", message, grant: "task" })}
+            title={`Дозволити всі виклики ${taskId ? `усіх сесій задачі #${taskId}` : "цієї сесії"}, доки дозвіл не скасовано (крім питань, плану, оновлення бази й небезпечних дій EDT)`}>
+            {taskId ? `Дозволити все для задачі #${taskId}` : "Дозволити все в цій сесії"}</button>
+        </>}
+        {drafts.length > 0 && !remember && <button onClick={() => setRemember({ ...drafts[0], contour: "*" })}
+          title="Постійний дозвіл: правило на цей вид операції й цей ресурс (наприклад, читання з хоста й контуру) - надалі без питання">Дозволити назавжди…</button>}
         {remember && <button onClick={() => setRemember(null)}>Без правила</button>}
         <button className="primary" onClick={() => onDecide({ decision: "allow", message, ...(remember ? { remember } : {}) })}>
           {remember ? "Дозволити й зберегти правило" : "Дозволити"}</button>
@@ -744,7 +905,8 @@ function ToolApprovalCard({ item, onDecide }: { item: Row; onDecide: (body: Row)
 }
 
 /** A rule a person is about to save from an approval: what it matches and where it applies. */
-const SCOPE_TITLES: Record<string, string> = { group: "вид операції", tool: "лише цей інструмент", server: "увесь сервер MCP", hook: "хук задачі" };
+const SCOPE_TITLES: Record<string, string> = { group: "вид операції", tool: "лише цей інструмент", server: "увесь сервер MCP", hook: "хук задачі",
+  resource: "цей ресурс", host: "увесь хост" };
 
 function RuleDraft({ draft, drafts = [], onChange }: { draft: Row; drafts?: Row[]; onChange: (draft: Row) => void }) {
   const index = Math.max(0, drafts.findIndex((item) => item.tool === draft.tool && item.pattern === draft.pattern));
@@ -759,11 +921,12 @@ function RuleDraft({ draft, drafts = [], onChange }: { draft: Row; drafts?: Row[
     <label>Де <select value={draft.contour === "*" ? "*" : ""} onChange={(event) => onChange({ ...draft, contour: event.target.value || undefined })}>
       <option value="*">у всіх контурах (універсальне)</option><option value="">лише в цьому контурі</option>
     </select></label>
-    <small>{RULE_KINDS[draft.kind] || draft.kind}{draft.kind === "command" ? " - збіг за початком команди (слова; * - будь-яке слово)" : draft.kind === "path" ? " - glob шляху (** - будь-які теки)" : draft.kind === "hook" ? " - ідентифікатор хука (* - будь-який); діє для всіх задач, сесій і параметрів запиту" : ""}</small>
+    <small>{RULE_KINDS[draft.kind] || draft.kind}{draft.kind === "command" ? " - збіг за початком команди (слова; * - будь-яке слово)" : draft.kind === "path" ? " - glob шляху (** - будь-які теки)" : draft.kind === "hook" ? " - ідентифікатор хука (* - будь-який); діє для всіх задач, сесій і параметрів запиту"
+      : draft.kind === "url" ? " - «GET хост/шлях»: лише читання (curl, Invoke-WebRequest/RestMethod без даних і без іншого методу); шлях - glob, ** - будь-що" : ""}</small>
   </div>;
 }
 
-export const RULE_KINDS: Record<string, string> = { tool: "інструмент", command: "команда", script: "скрипт", path: "шлях", regex: "вираз", hook: "хук задачі" };
+export const RULE_KINDS: Record<string, string> = { tool: "інструмент", command: "команда", script: "скрипт", path: "шлях", regex: "вираз", hook: "хук задачі", url: "ресурс (HTTP)" };
 export const DECISION_TITLES: Record<string, string> = { allow: "дозволити", ask: "спитати людину", deny: "заборонити" };
 
 export function PolicySteps({ steps }: { steps: Row[] }) {

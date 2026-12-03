@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -59,6 +59,30 @@ def language() -> str:
 def actor_of(value: str | None) -> str:
     value = (value or "").strip().lower()
     return value if value in ("person", "agent") else "api"
+
+
+def session_task(request: Request, db: Session) -> tuple[bool, int | None]:
+    """0.6.0 (Aftertime 1.68.0): ``(True, task)`` for a call with the token of an agent session (``AFTERTIME_SESSION_TOKEN``) -
+    the Bitrix24 task of that session; ``(False, None)`` for anyone else."""
+    identity = getattr(request.state, "identity", None)
+    if identity is None or getattr(identity, "kind", "") != "agent-session":
+        return False, None
+    from app.plugins.builtin.agents.models import AgentSession  # noqa: PLC0415 - the plugin «Агенти ШІ» owns the table
+    row = db.get(AgentSession, identity.subject)
+    return True, (row.task_id if row is not None else None)
+
+
+def scoped_actor(request: Request, db: Session, task_id: Any, header: str | None) -> str:
+    """The author of a change. An agent session is always «agent» (not «person» by a header) and writes only the
+    mockups of its own task."""
+    is_session, own = session_task(request, db)
+    if not is_session:
+        return actor_of(header)
+    if not own:
+        raise HTTPException(403, "Сесія агента без задачі Bitrix24: макети змінюються лише в сесії задачі")
+    if task_id != own:
+        raise HTTPException(403, f"Сесія агента змінює лише макети своєї задачі #{own} (у цього макета - #{task_id or 'без задачі'})")
+    return "agent"
 
 
 def new_key() -> str:
@@ -243,8 +267,10 @@ def router(ctx) -> APIRouter:
         base = str(settings.get("api_base") or "").rstrip("/") + "/plugins/mockups"
         task_id = session.get("task_id")
         rows = [row for row in store(db).list() if task_id and (row.data or {}).get("task_id") == task_id]
-        head = (f"Макети інтерфейсу (плагін Aftertime «Макети»): API {base}; у кожному запиті додавай заголовок "
-                f"«X-Aftertime-Actor: agent». Формат і правила: GET {base}/language.")
+        # 0.6.0: with the sign-in required the API answers 401 without the token of the session
+        head = (f"Макети інтерфейсу (плагін Aftertime «Макети»): API {base}; у кожному запиті додавай заголовки "
+                f"«X-Aftertime-Actor: agent» і «Authorization: Bearer $AFTERTIME_SESSION_TOKEN» (змінна середовища, задає Aftertime; "
+                f"без неї - 401). Токен діє на макети лише задачі цієї сесії. Формат і правила: GET {base}/language.")
         if rows:
             listed = "; ".join(f"«{(row.data or {}).get('title', '')}» - {STATUSES.get((row.data or {}).get('status', 'draft'), '')}, "
                                f"GET {base}/forms/{row.key}/agent.md" for row in rows)
@@ -299,10 +325,13 @@ def router(ctx) -> APIRouter:
         return [view(row, with_text=False) for row in rows]
 
     @api.post("/forms")
-    def create_form(body: dict[str, Any], db: Session = Depends(get_db),
+    def create_form(body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                     x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
-        actor = actor_of(x_aftertime_actor)
         data = clean({"title": body.get("title") or "", **body})
+        is_session, own = session_task(request, db)
+        if is_session and data.get("task_id") is None:
+            data["task_id"] = own  # 0.6.0: the agent's mockup belongs to the task of its session
+        actor = scoped_actor(request, db, data.get("task_id"), x_aftertime_actor)
         data["status"] = "draft"
         row = store(db).put(new_key(), data, author=actor, note="створено")
         result = view(row)
@@ -322,13 +351,15 @@ def router(ctx) -> APIRouter:
         return feature(store(db).require(key))
 
     @api.put("/forms/{key}")
-    def save_form(key: str, body: dict[str, Any], db: Session = Depends(get_db),
+    def save_form(key: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                   x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
-        actor = actor_of(x_aftertime_actor)
         records = store(db)
         row = records.require(key)
         current = dict(row.data or {})
+        actor = scoped_actor(request, db, current.get("task_id"), x_aftertime_actor)
         data = clean(body, current)
+        if actor == "agent" and session_task(request, db)[0]:
+            data["task_id"] = current.get("task_id")  # 0.6.0: an agent session does not move a mockup to another task
         note = str(body.get("note") or "") or None
         changed = data.get("text") != current.get("text") or data.get("spec") != current.get("spec")
         if changed and current.get("status") in ("approved", "review"):
@@ -338,17 +369,17 @@ def router(ctx) -> APIRouter:
         return view(bump(records, key, data, actor, note or "", body.get("expect_version")))
 
     @api.post("/forms/{key}/status")
-    def set_status(key: str, body: dict[str, Any], db: Session = Depends(get_db),
+    def set_status(key: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                    x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
-        actor = actor_of(x_aftertime_actor)
         status = str(body.get("status") or "")
         if status not in STATUSES:
             raise HTTPException(422, f"status: один з {', '.join(STATUSES)}")
-        if status in PERSON_ONLY and actor != "person":
-            raise HTTPException(403, "Погоджує й відхиляє макет лише людина в інтерфейсі Aftertime")
         records = store(db)
         row = records.require(key)
         data = dict(row.data or {})
+        actor = scoped_actor(request, db, data.get("task_id"), x_aftertime_actor)
+        if status in PERSON_ONLY and actor != "person":
+            raise HTTPException(403, "Погоджує й відхиляє макет лише людина в інтерфейсі Aftertime")
         if not ((data.get("text") or "").strip() or (data.get("spec") or "").strip()) and status != "draft":
             raise HTTPException(422, "Порожній макет не можна передати на погодження")
         data["status"] = status
@@ -357,12 +388,13 @@ def router(ctx) -> APIRouter:
         return view(bump(records, key, data, actor, f"стан: {STATUSES[status]}", body.get("expect_version")))
 
     @api.post("/forms/{key}/import")
-    def import_base(key: str, body: dict[str, Any], db: Session = Depends(get_db),
+    def import_base(key: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                     x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
         """Reads the real form from EDT (read-only) and keeps it in the mockup as the base of ``source: <fqn>``."""
         fqn = str(body.get("fqn") or "").strip()
         if not fqn:
             raise HTTPException(422, "fqn: форма в EDT, напр. DataProcessor.X.Forms.Y або Document.X.Forms.ФормаДокумента")
+        x_aftertime_actor = scoped_actor(request, db, (store(db).require(key).data or {}).get("task_id"), x_aftertime_actor)
         try:
             base = edt.import_form(client(db), fqn, src_root(db))
         except edt.EdtError as error:
@@ -377,24 +409,25 @@ def router(ctx) -> APIRouter:
         return view(bump(records, key, data, actor, f"імпорт реальної форми {fqn} з EDT"))
 
     @api.post("/forms/{key}/compile")
-    def compile_form(key: str, body: dict[str, Any] | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
+    def compile_form(key: str, request: Request, body: dict[str, Any] | None = None, db: Session = Depends(get_db)) -> dict[str, Any]:
         """Forms to draw and run: the text from the body (not saved yet) or the saved one, over the imported bases."""
         row = store(db).require(key)
         data = row.data or {}
+        scoped_actor(request, db, data.get("task_id"), None)
         text = (body or {}).get("spec")
         return spec.compile_spec(data.get("spec") or "" if text is None else str(text), data.get("bases") or {})
 
     @api.post("/forms/{key}/tests")
-    def save_tests(key: str, body: dict[str, Any], db: Session = Depends(get_db),
+    def save_tests(key: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                    x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
         """Results of the scenarios run on the «Тестування» tab (by a person or an agent)."""
         results = body.get("results")
         if not isinstance(results, list):
             raise HTTPException(422, "results: список {name, ok, error?}")
-        actor = actor_of(x_aftertime_actor)
         records = store(db)
         row = records.require(key)
         data = dict(row.data or {})
+        actor = scoped_actor(request, db, data.get("task_id"), x_aftertime_actor)
         clean_results = [{"name": str(item.get("name") or "")[:300], "ok": bool(item.get("ok")), "error": str(item.get("error") or "")[:1000],
                           "steps": int(item.get("steps") or 0)} for item in results[:200] if isinstance(item, dict)]
         data["tests"] = {"at": now(), "by": actor, "version": row.version, "results": clean_results,
@@ -403,12 +436,13 @@ def router(ctx) -> APIRouter:
         return view(bump(records, key, data, actor, f"сценарії: {passed} з {len(clean_results)}"))
 
     @api.post("/forms/{key}/verify")
-    def verify_form(key: str, db: Session = Depends(get_db), x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
+    def verify_form(key: str, request: Request, db: Session = Depends(get_db),
+                    x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
         """After the implementation: reads every source form from EDT again and compares it with the expected one."""
-        actor = actor_of(x_aftertime_actor)
         records = store(db)
         row = records.require(key)
         data = dict(row.data or {})
+        actor = scoped_actor(request, db, data.get("task_id"), x_aftertime_actor)
         compiled = spec.compile_spec(data.get("spec") or "", data.get("bases") or {})
         parsed, _ = spec.load(data.get("spec") or "")
         sources = {str(form.get("id")): form for form in parsed.get("forms") or [] if isinstance(form, dict)}

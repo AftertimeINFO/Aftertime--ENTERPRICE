@@ -162,5 +162,19 @@ export function systemLine(data: Row): { text: string; title: string } {
   return { text: parts.filter(Boolean).join(" · "), title: servers.map((server) => `${server.name}: ${server.status}`).join("\n") };
 }
 
-export const usd = (value: number) => `$${(value || 0).toFixed(value >= 10 ? 2 : 3)}`;
+/** 1.77.0: the currency the cost is shown in (settings «Валюта вартості» and «Курс» of the plugin «Агенти ШІ»); the costs
+ * come in dollars and are multiplied by the rate. Set from the answers of the API that carry ``currency``. */
+export type CostCurrency = { code: string; rate: number; symbol: string };
+let costCurrency: CostCurrency = { code: "USD", rate: 1, symbol: "$" };
+export function setCostCurrency(value?: Partial<CostCurrency> | null) {
+  if (!value?.code) return;
+  costCurrency = { code: String(value.code), rate: Number(value.rate) > 0 ? Number(value.rate) : 1, symbol: String(value.symbol || value.code) };
+}
+export const costCode = () => costCurrency.code;
+/** Dollars in the chosen currency: «$1.234» or «51.20 ₴». ``digits`` - fixed decimals (default: 3 below 10, else 2). */
+export const usd = (value: number, digits?: number) => {
+  const amount = (value || 0) * costCurrency.rate;
+  const text = amount.toFixed(digits ?? (amount >= 10 ? 2 : 3));
+  return costCurrency.code === "USD" ? `$${text}` : `${text} ${costCurrency.symbol}`;
+};
 export const tokens = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)} млн` : value >= 1000 ? `${Math.round(value / 1000)} тис.` : String(value || 0);

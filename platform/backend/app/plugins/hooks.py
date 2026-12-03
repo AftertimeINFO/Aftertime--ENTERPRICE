@@ -18,6 +18,8 @@ Points:
   permission engine: ``{"decision": "allow"|"deny"|"ask", "reason": "…"}`` or ``None`` (no opinion). The first plugin with
   a decision wins; ``deny`` from any plugin is final. Used by the hooks plugin: the update of the infobase goes through
   Aftertime, not EDT-MCP directly.
+- ``contour_saved(db, environment_id) -> None`` (1.93.0) - a contour model was saved (created or changed) and committed;
+  e.g. «Документація» rewrites the index of the documentation of blocks. A failure is only kept.
 - ``agent_files(db, session) -> list[dict]`` (1.39.0) - files the agent of a task gets in its task folder before each
   message: ``{"id", "name", "size", "data" (base64), "source"}``; e.g. the attachments of the Bitrix24 task (devportal).
 
@@ -33,7 +35,7 @@ from typing import Any, Callable
 
 from sqlalchemy.orm import Session
 
-POINTS = ("agent_prompt", "agent_session_created", "agent_policy", "agent_files")
+POINTS = ("agent_prompt", "agent_session_created", "agent_policy", "agent_files", "contour_saved")
 MAX_AGENT_FILES = 50
 MAX_PARAGRAPH = 6000
 
@@ -82,6 +84,16 @@ def _each(db: Session, point: str):
     for plugin_id, fn in _registry.get(point, []):
         if _enabled(db, plugin_id):
             yield plugin_id, fn
+
+
+def contour_saved(db: Session, environment_id: str) -> None:
+    """A contour was saved: tell the enabled plugins; a failure is only kept (the save itself is done)."""
+    for plugin_id, fn in _each(db, "contour_saved"):
+        try:
+            fn(db, environment_id)
+        except Exception as error:  # noqa: BLE001
+            errors[f"{plugin_id}:contour_saved"] = f"{type(error).__name__}: {error}"
+            log.warning("contour_saved of plugin %s failed: %s", plugin_id, error)
 
 
 def agent_session_created(db: Session, session: dict[str, Any]) -> None:

@@ -1,6 +1,6 @@
 [project]
 name = "aftertime-agents"
-version = "0.9.1"
+version = "0.9.2"
 description = "Runner of Aftertime agents on the host (Claude Agent SDK)"
 requires-python = ">=3.10"
 dependencies = ["claude-agent-sdk==0.2.189"]

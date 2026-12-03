@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import type { Row } from "../api";
+import { useImageViewer } from "./imageViewer";
 
 /** Agents plugin 0.10.0 (Aftertime 1.31.0): pictures of a message - pasted (Ctrl+V), dropped or attached, as in Claude. */
 export type PastedImage = { key: string; name: string; media_type: string; data: string; size: number };
@@ -150,13 +151,15 @@ export function PendingImages({ images, onRemove }: { images: PastedImage[]; onR
 
 /** The pictures of a sent message in the conversation; a click opens the picture whole in a new tab. */
 export function MessageImages({ sessionId, images }: { sessionId?: string; images?: Row[] }) {
+  const base = `${import.meta.env.VITE_API_URL || "/api/v1"}/plugins/agents/sessions/${encodeURIComponent(sessionId || "")}/images/`;
+  // 1.80.0: a picture opens in a window on this page (Ctrl/middle click - a new tab, as before)
+  const { onClick, viewer } = useImageViewer((images || []).map((item) => ({ src: base + item.id, name: String(item.name || ""), note: kb(Number(item.size) || 0) })));
   if (!sessionId || !images?.length) return null;
-  const base = `${import.meta.env.VITE_API_URL || "/api/v1"}/plugins/agents/sessions/${encodeURIComponent(sessionId)}/images/`;
-  return <ul className="agent-images sent" aria-label="Картинки повідомлення">
-    {images.map((item) => <li key={item.id}>
-      <a href={base + item.id} target="_blank" rel="noreferrer" title={`${item.name} · ${kb(Number(item.size) || 0)} - відкрити`}>
+  return <>{viewer}<ul className="agent-images sent" aria-label="Картинки повідомлення">
+    {images.map((item, index) => <li key={item.id}>
+      <a href={base + item.id} target="_blank" rel="noreferrer" onClick={onClick(index)} title={`${item.name} · ${kb(Number(item.size) || 0)} - відкрити`}>
         <img src={base + item.id} alt={String(item.name || "картинка")} loading="lazy" />
       </a>
     </li>)}
-  </ul>;
+  </ul></>;
 }

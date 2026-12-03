@@ -11,6 +11,17 @@ import "./plugins.css";
  */
 const MANAGER = "plugins";
 const STORE = "aftertime.dev-view";
+const SETTINGS_STORE = "aftertime.dev-settings-view";
+/** 1.78.0 (вимога користувача 03.12): the panel shows only these views, in this order, and «Налаштування»; every other view
+ * (agents, their settings and permissions, hooks, mockups, testing, a plugin added later) and «Плагіни» are tabs of
+ * «Налаштування». */
+const MAIN_VIEWS = ["devportal/tasks", "devportal/stats", "vault/notes", "vault/graph"];
+const SETTINGS_ORDER = ["devportal/settings", "agents/sessions", "agents/setup", "agents/policy", "hooks/hooks", "mockups/forms", "mockups/test"];
+const SETTINGS = "settings";
+
+function storedSettingsView(): string {
+  try { return window.localStorage.getItem(SETTINGS_STORE) || ""; } catch { return ""; }
+}
 
 function storedView(): string {
   try { return window.localStorage.getItem(STORE) || ""; } catch { return ""; }
@@ -54,11 +65,25 @@ export function DevSection({ onError, onOpenTab }: { onError: (message: string) 
   useEffect(() => { load(); }, [load]);
   const entries = useMemo(() => (plugins || []).filter((plugin) => plugin.enabled).flatMap((plugin) =>
     plugin.views.filter((item) => PLUGIN_VIEWS[plugin.id]?.[item.id]).map((item) => ({ key: `${plugin.id}/${item.id}`, plugin, item }))), [plugins]);
-  const wanted = view === "devportal/time" ? "devportal/stats" : view; // 1.49.0: the time by day is in «Статистика»
-  const active = entries.find((entry) => entry.key === wanted) || (view === MANAGER ? null : entries[0]) || null;
+  // 1.87.0: a view with "main": true in plugin.json (e.g. «EDT» of an external plugin) is on the panel too, after the others
+  const mainKeys = [...MAIN_VIEWS, ...entries.filter((entry) => entry.item.main && !MAIN_VIEWS.includes(entry.key)).map((entry) => entry.key)];
+  const mainEntries = mainKeys.map((key) => entries.find((entry) => entry.key === key)).filter(Boolean) as typeof entries;
+  const settingsEntries = [...SETTINGS_ORDER.map((key) => entries.find((entry) => entry.key === key)).filter(Boolean) as typeof entries,
+    ...entries.filter((entry) => !mainKeys.includes(entry.key) && !SETTINGS_ORDER.includes(entry.key))];
+  const [settingsView, setSettingsView] = useState<string>(storedSettingsView);
+  // «Налаштування» opens its last tab (or the first one)
+  const settingsKey = settingsEntries.some((entry) => entry.key === settingsView) || settingsView === MANAGER ? settingsView : settingsEntries[0]?.key || MANAGER;
+  const wanted0 = view === "devportal/time" ? "devportal/stats" : view; // 1.49.0: the time by day is in «Статистика»
+  const wanted = wanted0 === SETTINGS ? settingsKey : wanted0;
+  const active = entries.find((entry) => entry.key === wanted) || (wanted === MANAGER ? null : mainEntries[0] || entries[0]) || null;
+  const inSettings = wanted === MANAGER || settingsEntries.some((entry) => entry.key === active?.key);
   const pick = (key: string) => {
     setView(key);
     try { window.localStorage.setItem(STORE, key); } catch { /* not kept: fine */ }
+    if (key === MANAGER || settingsEntries.some((entry) => entry.key === key)) {
+      setSettingsView(key);
+      try { window.localStorage.setItem(SETTINGS_STORE, key); } catch { /* not kept: fine */ }
+    }
   };
   const openSettings = (id: string) => { setSettingsOf(id); pick(MANAGER); };
   const openPlugin = (pluginId: string, viewId: string, state?: Row) => {
@@ -76,14 +101,20 @@ export function DevSection({ onError, onOpenTab }: { onError: (message: string) 
   const View = active ? PLUGIN_VIEWS[active.plugin.id][active.item.id] : null;
   return <div className="dev-section">
     <nav className="dev-nav" aria-label="Подання розділу «Розробка»">
-      {entries.map((entry) => <button key={entry.key} className={active?.key === entry.key ? "active" : ""} title={entry.item.description || ""} onClick={() => pick(entry.key)}>
+      {mainEntries.map((entry) => <button key={entry.key} className={!inSettings && active?.key === entry.key ? "active" : ""} title={entry.item.description || ""} onClick={() => pick(entry.key)}>
         <b>{entry.item.title}</b><small>{entry.plugin.name}</small>
       </button>)}
-      {!entries.length && <p className="plugin-note">Увімкнених плагінів з поданнями немає.</p>}
-      <button className={`manager ${!active ? "active" : ""}`} onClick={() => pick(MANAGER)}><b>Плагіни</b><small>{plugins.length} встановлено</small></button>
+      <button className={`manager ${inSettings ? "active" : ""}`} onClick={() => pick(settingsKey)}
+        title="Агенти, налаштування й дозволи агентів, хуки, макети, тестування, плагіни"><b>Налаштування</b><small>агенти, хуки, макети, плагіни</small></button>
     </nav>
     <section className="dev-main">
-      {active && View && get
+      {inSettings && <nav className="dev-settings-tabs" role="tablist" aria-label="Налаштування розділу «Розробка»">
+        {settingsEntries.map((entry) => <button key={entry.key} role="tab" aria-selected={active?.key === entry.key} className={active?.key === entry.key ? "active" : ""}
+          title={`${entry.item.description || ""} (${entry.plugin.name})`} onClick={() => pick(entry.key)}>{entry.item.title}</button>)}
+        <button role="tab" aria-selected={wanted === MANAGER} className={wanted === MANAGER ? "active" : ""} title={`${plugins.length} встановлено: вмикання й налаштування плагінів`}
+          onClick={() => pick(MANAGER)}>Плагіни</button>
+      </nav>}
+      {wanted !== MANAGER && active && View && get
         ? <ErrorBoundary key={active.key}>
             <header className="dev-head"><h2>{active.item.title}</h2><span>{active.plugin.name} · v{active.plugin.version}</span></header>
             <View plugin={active.plugin} get={get} onError={onError} openSettings={() => openSettings(active.plugin.id)}

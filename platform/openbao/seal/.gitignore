@@ -1,0 +1,3 @@
+# the key of the static seal (tools/openbao-init.ps1); never in git
+*
+!.gitignore

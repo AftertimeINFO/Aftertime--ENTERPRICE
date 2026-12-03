@@ -79,12 +79,25 @@ def to_structurizr(environment: dict[str, Any]) -> str:
             pad = "    " * depth
             for node in [item for item in nodes if (item.get("parent") or None) == parent]:
                 ident = _ident("d_", node["id"])
-                lines.append(f"{pad}{ident} = deploymentNode {_q(node.get('name'))} {_q(node.get('description'))} {_q(node.get('technology'))} {_q(node.get('instances') or 1)} {{")
-                if node.get("ip"):
+                # 1.54.0: equipment (POS, firewall...) is an infrastructure node; Structurizr allows it only inside a node
+                if node.get("kind") == "infrastructure" and parent is not None:
+                    lines.append(f"{pad}{ident} = infrastructureNode {_q(node.get('name'))} {_q(node.get('description'))} {_q(node.get('technology'))} {{")
+                else:
+                    lines.append(f"{pad}{ident} = deploymentNode {_q(node.get('name'))} {_q(node.get('description'))} {_q(node.get('technology'))} {_q(node.get('instances') or 1)} {{")
+                users = [user for user in node.get("users") or [] if kinds.get(user) == "person"]
+                access = [str(item.get("type")) for item in node.get("access") or [] if isinstance(item, dict)]
+                if node.get("ip") or users or access:
                     lines.append(f"{pad}    properties {{")
-                    for index, address in enumerate(node["ip"]):
+                    for index, address in enumerate(node.get("ip") or []):
                         lines.append(f"{pad}        {_q('ip' if index == 0 else f'ip{index + 1}')} {_q(address)}")
+                    if users:  # a person is not part of a deployment view (C4): who works on the node is a property
+                        lines.append(f"{pad}        {_q('users')} {_q(', '.join(names[user].removeprefix('p_') for user in users))}")
+                    if access:
+                        lines.append(f"{pad}        {_q('remote')} {_q(', '.join(access))}")
                     lines.append(f"{pad}    }}")
+                if node.get("kind") == "infrastructure" and parent is not None:
+                    lines.append(f"{pad}}}")
+                    continue
                 for hosted in node.get("hosts") or []:
                     if kinds.get(hosted) == "container":
                         lines.append(f"{pad}    containerInstance {names[hosted]}")

@@ -64,6 +64,10 @@ PERSON_ONLY = ("ExitPlanMode", "AskUserQuestion")  # a plan and a question are a
 SCRIPT_LIMIT = 300_000
 IDLE_CLOSE_S = float(os.environ.get("AFTERTIME_AGENTS_IDLE_S") or 900)
 LIVE_LIMIT = int(os.environ.get("AFTERTIME_AGENTS_LIVE_LIMIT") or 4)
+# 0.9.2: one line of the Claude Code stream (a tool result with a screenshot, a big file, a long log) may exceed 1 MB -
+# the default buffer of the SDK - and the turn failed with «CLIJSONDecodeError: JSON message exceeded maximum buffer
+# size of 1048576 bytes». The events of Aftertime are clipped by translate.py, so only the reading buffer grows.
+MAX_BUFFER_MB = max(1, int(os.environ.get("AFTERTIME_AGENTS_MAX_BUFFER_MB") or 64))
 # Tools that wake a session by themselves later: with a live client their messages would land in the next person's
 # turn, so a session has none.
 SESSION_TIMERS = ("CronCreate", "CronDelete", "ScheduleWakeup")
@@ -461,6 +465,7 @@ class Turn:
             "can_use_tool": owner.can_use_tool,
             "hooks": {"PreToolUse": [sdk.HookMatcher(matcher=None, hooks=[owner.pre_tool_use])]},
             "env": {str(key): str(value) for key, value in (spec.get("env") or {}).items()},
+            "max_buffer_size": MAX_BUFFER_MB * 1024 * 1024,
         }
         if resume:
             spec = {**spec, "resume": resume, "fork": False}

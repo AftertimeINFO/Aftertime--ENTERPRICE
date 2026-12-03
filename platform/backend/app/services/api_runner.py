@@ -432,6 +432,44 @@ def validate_model(model: dict[str, Any]) -> list[str]:
             for hosted in node.get("hosts") or []:
                 if ids.get(hosted) != "containers":
                     errors.append(f"nodes[{node_index}].hosts: {hosted} немає серед containers")
+            errors += [f"nodes[{node_index}].{problem}" for problem in validate_node(node, ids)]
+    return errors
+
+
+ACCESS_TYPES = {"vnc": 5900, "rdp": 3389, "ssh": 22}
+SECRET_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,120}$")
+
+
+def validate_node(node: dict[str, Any], ids: dict[str, str]) -> list[str]:
+    """1.54.0: what a deployment node may say besides its place - kind, users, remote access (no secret values)."""
+    errors: list[str] = []
+    if node.get("kind") not in (None, "", "node", "infrastructure"):
+        errors.append("kind: node (вузол розгортання) або infrastructure (обладнання: POS, фаєрвол...)")
+    if node.get("context") not in (None, True, False):
+        errors.append("context: true - вкладений блок на System Context (1.57.0), false або не вказано - ні")
+    users = node.get("users")
+    if users is not None:
+        if not isinstance(users, list):
+            errors.append("users: список id людей (people), що працюють на вузлі")
+        else:
+            errors += [f"users: {user} немає серед people" for user in users if ids.get(user) != "people"]
+    access = node.get("access")
+    if access is not None:
+        if not isinstance(access, list):
+            return errors + ["access: список способів віддаленого доступу [{type, port, credential}]"]
+        for index, item in enumerate(access):
+            where = f"access[{index}]"
+            if not isinstance(item, dict) or item.get("type") not in ACCESS_TYPES:
+                errors.append(f"{where}.type: {', '.join(ACCESS_TYPES)}")
+                continue
+            port = item.get("port", ACCESS_TYPES[item["type"]])
+            if not isinstance(port, int) or not 0 < port < 65536:
+                errors.append(f"{where}.port: число 1-65535")
+            for key in ("credential", "user_secret"):
+                if item.get(key) and not SECRET_NAME.match(str(item[key])):
+                    errors.append(f"{where}.{key}: назва секрету (латиниця, цифри, _ . -), не значення")
+            if "password" in item:
+                errors.append(f"{where}.password: пароль у модель не пишеться - лише назва секрету в credential")
     return errors
 
 

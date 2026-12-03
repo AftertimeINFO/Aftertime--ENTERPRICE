@@ -295,6 +295,10 @@ def touches_update(tool: str) -> bool:
     return tool == "mcp__edt__update_database"
 
 
+# 1.65.0: the sign-in is required - the agent sends the token of its session (env of its Claude Code)
+AUTH = ' -H "Authorization: Bearer $AFTERTIME_SESSION_TOKEN"'
+
+
 def prompt(session_id: str, api_base: str, hooks: list[dict[str, Any]]) -> str | None:
     """The paragraph of the agent's system prompt: which stages Aftertime runs and how to ask for them."""
     asked = [hook for hook in hooks if hook["event"] == "request"]
@@ -302,14 +306,15 @@ def prompt(session_id: str, api_base: str, hooks: list[dict[str, Any]]) -> str |
         return None
     lines = ["Хуки задачі (Aftertime): штатні операції стадій виконує Aftertime, а не ти. Запит - одна команда без інших "
              "у тому ж рядку; відповідь містить id запуску, результат чекай командою "
-             f"curl -s \"{api_base.rstrip('/')}/plugins/hooks/runs/<id>?wait=110\" (повторюй, доки status не success/failed)."]
+             f"curl -s{AUTH} \"{api_base.rstrip('/')}/plugins/hooks/runs/<id>?wait=110\" (повторюй, доки status не success/failed). "
+             "Заголовок з $AFTERTIME_SESSION_TOKEN (змінна середовища, задає Aftertime) обов'язковий: без нього - 401."]
     for hook in asked:
         url = run_path(api_base, session_id, hook["id"])
         kinds = {action.get("type") for action in hook["actions"]}
         if "edt_update" in kinds:
             body = '{"version": "<нова версія x.y.z.w>"}'
             lines.append(f"- «{hook['title']}»: базу НЕ оновлюй через EDT-MCP (update_database заборонено) і Apache не зупиняй - "
-                         f"після змін і перевірки помилок EDT виконай curl -s -X POST \"{url}\" -H \"Content-Type: application/json\" "
+                         f"після змін і перевірки помилок EDT виконай curl -s -X POST \"{url}\"{AUTH} -H \"Content-Type: application/json\" "
                          f"-d '{body}'. Aftertime зупинить Apache, оновить базу, запустить Apache і звірить ConfigVersion. "
                          "Якщо базу вже оновлюють для іншої задачі, запит приєднається до того оновлення або стане в чергу "
                          "(відповідь має той самий формат; чекай результат за її id); ConfigVersion може бути новішою за "
@@ -317,12 +322,12 @@ def prompt(session_id: str, api_base: str, hooks: list[dict[str, Any]]) -> str |
         elif kinds & {"b24_time", "b24_comment", "b24_complete"}:
             body = '{"summary": "<що зроблено, 1-2 речення>", "comment": "<звіт для постановника>"}'
             lines.append(f"- «{hook['title']}»: коли людина сказала закрити задачу, не пиши час, коментар і не завершуй задачу сам "
-                         f"через MCP bitrix24 - виконай curl -s -X POST \"{url}\" -H \"Content-Type: application/json\" -d '{body}' "
+                         f"через MCP bitrix24 - виконай curl -s -X POST \"{url}\"{AUTH} -H \"Content-Type: application/json\" -d '{body}' "
                          "(summary і comment необов'язкові: без них - стандартний шаблон хука). Закриття - лише після того, як "
                          "людина пройшла стадію «Перевірка» (кнопка «Пройдено» в панелі «Стадії»); якщо людина повернула задачу "
                          "у розробку, доопрацюй її, і після нового оновлення бази вона перевірить знову.")
         else:
-            lines.append(f"- «{hook['title']}»: curl -s -X POST \"{url}\" -H \"Content-Type: application/json\" -d '{{}}'.")
+            lines.append(f"- «{hook['title']}»: curl -s -X POST \"{url}\"{AUTH} -H \"Content-Type: application/json\" -d '{{}}'.")
         if hook.get("confirm"):
             lines[-1] += " Запит схвалює людина."
     return "\n".join(lines)

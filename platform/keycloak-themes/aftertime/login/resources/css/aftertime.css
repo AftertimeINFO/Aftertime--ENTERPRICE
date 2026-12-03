@@ -1,0 +1,159 @@
+/* Aftertime 1.64.0: the sign-in of Keycloak looks like Aftertime - the colours of frontend/src/styles.css (:root),
+   the brand of the top bar (ring + AFTERTIME + MODEL LAB · SCRIPTED RUNTIME), a dark card, the signal green button. */
+:root {
+  --at-bg: #07110e; --at-bar: #091512; --at-panel: #0b1713; --at-line: #1b342b; --at-field: #36594c; /* field borders: visible on the card (non-text contrast) */ --at-text: #e7f0ec;
+  --at-muted: #80958d; --at-signal: #b7f34a; --at-cyan: #64d8cb; --at-amber: #f0bd63; --at-red: #ff786d;
+  --at-font: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: dark;
+}
+html.login-pf { background: var(--at-bg) !important; }
+.login-pf body {
+  color: var(--at-text); font-family: var(--at-font);
+  background:
+    radial-gradient(ellipse at 50% -20%, rgba(183, 243, 74, 0.08), transparent 60%),
+    var(--at-bg) !important;
+  background-attachment: fixed !important;
+}
+.login-pf-page { display: flex; flex-direction: column; align-items: center; min-height: 100vh; padding: 64px 16px 32px; background: none; }
+
+/* the brand, as in the top bar of Aftertime: ring (#kc-header::before), AFTERTIME (wrapper), subtitle (#kc-header::after) */
+#kc-header { position: relative; width: auto; margin: 0 0 26px; padding: 0 0 0 52px; color: var(--at-text); }
+#kc-header::before {
+  content: ""; position: absolute; left: 0; top: 2px; width: 38px; height: 38px; border-radius: 50%;
+  border: 1px solid var(--at-signal); box-shadow: inset 0 0 0 8px var(--at-bg), inset 0 0 0 9px var(--at-signal);
+}
+#kc-header-wrapper {
+  display: block; padding: 0; font-size: 0; line-height: 0; color: transparent; white-space: nowrap;
+  letter-spacing: 0; text-transform: none; background: none !important;
+}
+#kc-header-wrapper::after {
+  content: "AFTERTIME"; display: block; font: 600 18px/24px var(--at-font); letter-spacing: 0.18em; color: var(--at-text);
+}
+#kc-header::after {
+  content: "MODEL LAB · SCRIPTED RUNTIME"; display: block; margin-top: 2px;
+  font: 500 10px/16px var(--at-font); letter-spacing: 0.14em; color: var(--at-muted);
+}
+
+/* the card */
+.login-pf-page .card-pf {
+  position: relative; width: min(420px, 100%); max-width: 420px; margin: 0; padding: 26px 28px 24px;
+  color: var(--at-text); background: var(--at-panel); border: 1px solid var(--at-line); border-top: 2px solid var(--at-signal);
+  border-radius: 10px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5);
+}
+.login-pf-page .login-pf-header { margin-bottom: 20px; padding-right: 64px; }
+#kc-page-title { margin: 0; color: var(--at-text); font: 600 20px/1.3 var(--at-font); letter-spacing: 0; text-align: left; }
+.login-pf-page .card-pf p, #kc-content-wrapper, .login-pf-page .card-pf li { color: var(--at-text); font-family: var(--at-font); font-size: 14px; }
+.login-pf-page .card-pf a, #kc-info a, #try-another-way { color: var(--at-cyan); }
+.login-pf-page .card-pf a:hover { color: var(--at-signal); }
+.login-pf-page .subtitle, .login-pf-page .required { color: var(--at-muted); }
+
+/* fields */
+.login-pf-page .form-group { margin-bottom: 16px; }
+.login-pf-page .pf-c-form__label, .login-pf-page .pf-c-form__label-text, .login-pf-page .control-label, .login-pf-page label {
+  color: var(--at-muted); font: 500 12px/1.4 var(--at-font); letter-spacing: 0.04em;
+}
+.login-pf-page .pf-c-form-control, .login-pf-page input[type=text], .login-pf-page input[type=password],
+.login-pf-page input[type=email], .login-pf-page input[type=number], .login-pf-page select {
+  height: 40px; padding: 8px 12px; color: var(--at-text) !important; background: var(--at-bg) !important;
+  border: 1px solid var(--at-field) !important; border-radius: 6px; font: 14px/1.4 var(--at-font); box-shadow: none !important;
+}
+.login-pf-page .pf-c-form-control:hover { border-color: #4f7d6c !important; }
+.login-pf-page .pf-c-form-control:focus, .login-pf-page input:focus, .login-pf-page select:focus {
+  border-color: var(--at-cyan) !important; outline: 2px solid rgba(100, 216, 203, 0.25); outline-offset: 0;
+}
+.login-pf-page .pf-c-form-control[aria-invalid=true] { border-color: var(--at-red) !important; }
+.login-pf-page input:-webkit-autofill, .login-pf-page input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--at-text); -webkit-box-shadow: 0 0 0 40px var(--at-bg) inset !important; caret-color: var(--at-text);
+}
+.login-pf-page span[id^=input-error], .login-pf-page .kc-feedback-text.error { color: var(--at-red) !important; font-size: 12px; }
+/* «show password» */
+.login-pf-page .pf-c-input-group { display: flex; }
+.login-pf-page .pf-c-input-group .pf-c-form-control { border-radius: 6px 0 0 6px; }
+.login-pf-page .pf-c-button.pf-m-control {
+  color: var(--at-muted); background: var(--at-bg); border: 1px solid var(--at-field); border-left: 0; border-radius: 0 6px 6px 0;
+}
+.login-pf-page .pf-c-button.pf-m-control::after { border: 0; }
+.login-pf-page .pf-c-button.pf-m-control:hover { color: var(--at-text); }
+
+/* buttons - the signal green pill of Aftertime */
+.login-pf-page .pf-c-button.pf-m-primary, .login-pf-page .btn-primary {
+  height: 42px; padding: 0 18px; color: var(--at-bg) !important; background: var(--at-signal) !important;
+  border: 1px solid var(--at-signal) !important; border-radius: 21px; box-shadow: none;
+  font: 600 14px/1 var(--at-font); letter-spacing: 0.02em; text-shadow: none; background-image: none !important;
+}
+.login-pf-page .pf-c-button.pf-m-primary:hover, .login-pf-page .btn-primary:hover { filter: brightness(1.08); }
+.login-pf-page .pf-c-button.pf-m-primary::after { border: 0; }
+.login-pf-page .pf-c-button.pf-m-secondary, .login-pf-page .btn-default {
+  height: 42px; color: var(--at-text) !important; background: transparent !important; border: 1px solid var(--at-line) !important;
+  border-radius: 21px; font: 500 14px/1 var(--at-font); box-shadow: none; background-image: none !important;
+}
+.login-pf-page .pf-c-button.pf-m-secondary::after { border: 0; }
+.login-pf-page .pf-c-button:focus-visible, .login-pf-page .btn:focus-visible { outline: 2px solid var(--at-cyan); outline-offset: 2px; }
+.login-pf-page #kc-form-buttons { margin-top: 22px; }
+
+/* messages */
+.login-pf-page .pf-c-alert {
+  margin-bottom: 18px; padding: 10px 12px; color: var(--at-text); background: #10211b; border: 1px solid var(--at-line);
+  border-left: 3px solid var(--at-cyan); border-radius: 6px; box-shadow: none; font-family: var(--at-font);
+}
+.login-pf-page .pf-c-alert::before { display: none; }
+.login-pf-page .pf-c-alert.pf-m-danger { border-left-color: var(--at-red); background: #24130f; }
+.login-pf-page .pf-c-alert.pf-m-warning { border-left-color: var(--at-amber); background: #231c0f; }
+.login-pf-page .pf-c-alert.pf-m-success { border-left-color: var(--at-signal); }
+.login-pf-page .pf-c-alert .kc-feedback-text, .login-pf-page .pf-c-alert__title { color: var(--at-text); font-size: 13px; font-weight: 500; }
+.login-pf-page .pf-c-alert.pf-m-danger .pf-c-alert__icon { color: var(--at-red); }
+.login-pf-page .pf-c-alert.pf-m-warning .pf-c-alert__icon { color: var(--at-amber); }
+
+/* the attempted login above the code form */
+.login-pf-page #kc-username { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; }
+.login-pf-page #kc-attempted-username { color: var(--at-text); font: 500 14px/1.3 var(--at-font); }
+.login-pf-page #reset-login { color: var(--at-cyan); }
+.login-pf-page .kc-login-tooltip .kc-tooltip-text { color: var(--at-text); background: var(--at-bar); border: 1px solid var(--at-line); }
+
+/* language switch - top right of the card */
+.login-pf-page #kc-locale { position: absolute; top: 16px; right: 18px; width: auto; margin: 0; }
+.login-pf-page #kc-current-locale-link {
+  padding: 3px 10px; color: var(--at-muted); background: transparent; border: 1px solid var(--at-line); border-radius: 12px;
+  font: 500 11px/1.4 var(--at-font); letter-spacing: 0.04em;
+}
+.login-pf-page #kc-current-locale-link:hover { color: var(--at-text); }
+.login-pf-page #kc-current-locale-link::after { border-top-color: var(--at-muted); }
+.login-pf-page #kc-locale-dropdown ul {
+  background: var(--at-panel); border: 1px solid var(--at-line); border-radius: 8px; box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+}
+.login-pf-page #kc-locale-dropdown a { color: var(--at-text) !important; background: transparent !important; }
+.login-pf-page #kc-locale-dropdown a:hover { background: #12261f !important; }
+
+/* the authenticator set-up: steps, QR code, secret, apps */
+.login-pf-page #kc-totp-settings { padding-left: 20px; }
+.login-pf-page #kc-totp-settings li { margin-bottom: 12px; color: var(--at-text); }
+.login-pf-page #kc-totp-supported-apps { padding-left: 18px; color: var(--at-muted); }
+.login-pf-page #kc-totp-secret-qr-code { display: block; margin: 10px 0; padding: 10px; background: #fff; border-radius: 8px; }
+.login-pf-page #kc-totp-secret-key {
+  display: inline-block; margin: 6px 0; padding: 6px 10px; color: var(--at-signal); background: var(--at-bg);
+  border: 1px dashed var(--at-line); border-radius: 6px; font: 13px/1.5 ui-monospace, Consolas, monospace; word-break: break-all;
+}
+/* the choice of a credential (several authenticators) */
+.login-pf-page .pf-c-tile { color: var(--at-text); background: var(--at-bg); border: 1px solid var(--at-line); border-radius: 8px; }
+.login-pf-page .pf-c-tile::before { border-color: var(--at-line); }
+.login-pf-page input:checked + .pf-c-tile { border-color: var(--at-signal); }
+.login-pf-page .pf-c-tile__title, .login-pf-page .pf-c-tile__header { color: var(--at-text); }
+
+/* social providers (Google, Microsoft) */
+.login-pf-page #kc-social-providers hr { border-color: var(--at-line); }
+.login-pf-page #kc-social-providers h2, .login-pf-page #kc-social-providers h4 { color: var(--at-muted); font: 500 12px/1.4 var(--at-font); letter-spacing: 0.04em; }
+.login-pf-page #kc-social-providers a {
+  color: var(--at-text) !important; background: var(--at-bg) !important; border: 1px solid var(--at-line) !important; border-radius: 21px;
+}
+.login-pf-page #kc-social-providers a:hover { border-color: var(--at-signal) !important; }
+
+/* info under the form */
+.login-pf-page #kc-info, .login-pf-page .login-pf-signup {
+  margin-top: 18px; padding: 14px 0 0; color: var(--at-muted); background: none; border-top: 1px solid var(--at-line);
+}
+
+@media (max-width: 767px) {
+  .login-pf body { background: var(--at-bg) !important; }
+  .login-pf-page { padding-top: 28px; }
+  .login-pf-page .card-pf { padding: 22px 18px; }
+}

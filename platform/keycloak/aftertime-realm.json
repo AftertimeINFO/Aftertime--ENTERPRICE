@@ -1,0 +1,123 @@
+{
+  "realm": "aftertime",
+  "displayName": "Aftertime",
+  "loginTheme": "aftertime",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "rememberMe": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 10,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["uk", "en"],
+  "defaultLocale": "uk",
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 36000,
+  "ssoSessionMaxLifespan": 36000,
+  "passwordPolicy": "length(12) and notUsername and notEmail",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "roles": {
+    "realm": [
+      {"name": "aftertime-viewer", "description": "Aftertime: перегляд"},
+      {"name": "aftertime-tester", "description": "Aftertime: перегляд і запуск тестів"},
+      {"name": "aftertime-developer", "description": "Aftertime: тести, сценарії, задачі, агенти, віддалений доступ"},
+      {"name": "aftertime-admin", "description": "Aftertime: усе, зокрема контури, секрети, налаштування"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "aftertime",
+      "name": "Aftertime",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "rootUrl": "${AFTERTIME_PUBLIC_URL}",
+      "baseUrl": "/",
+      "redirectUris": ["${AFTERTIME_PUBLIC_URL}/api/v1/auth/callback"],
+      "webOrigins": ["${AFTERTIME_PUBLIC_URL}"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${AFTERTIME_PUBLIC_URL}/"
+      }
+    },
+    {
+      "clientId": "aftertime-setup",
+      "name": "Aftertime: налаштування realm (службовий)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${KEYCLOAK_SETUP_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "aftertime-bridge",
+      "name": "Aftertime: міст стенда (службовий)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${AFTERTIME_BRIDGE_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "aftertime-runner",
+      "name": "Aftertime: ранер агентів ШІ (службовий)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${AFTERTIME_RUNNER_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "aftertime-ci",
+      "name": "Aftertime: GitLab CI (службовий)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${AFTERTIME_CI_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    },
+    {
+      "clientId": "aftertime-vm-agent",
+      "name": "Aftertime: агент на VM (службовий)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${AFTERTIME_VM_AGENT_SECRET}",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-aftertime-setup",
+      "enabled": true,
+      "serviceAccountClientId": "aftertime-setup",
+      "clientRoles": {"realm-management": ["manage-realm", "manage-identity-providers", "view-realm", "view-identity-providers"]}
+    },
+    {"username": "service-account-aftertime-bridge", "enabled": true, "serviceAccountClientId": "aftertime-bridge", "realmRoles": ["aftertime-developer"]},
+    {"username": "service-account-aftertime-runner", "enabled": true, "serviceAccountClientId": "aftertime-runner", "realmRoles": ["aftertime-developer"]},
+    {"username": "service-account-aftertime-ci", "enabled": true, "serviceAccountClientId": "aftertime-ci", "realmRoles": ["aftertime-tester"]},
+    {"username": "service-account-aftertime-vm-agent", "enabled": true, "serviceAccountClientId": "aftertime-vm-agent", "realmRoles": ["aftertime-tester"]}
+  ]
+}

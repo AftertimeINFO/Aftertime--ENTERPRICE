@@ -1,0 +1,61 @@
+/* 1.56.0: sign-in menu in the top bar; 1.62.1: the user's menu in the top right corner (avatar + drop-down) */
+.user-menu { position: relative; display: inline-flex; align-items: center; justify-self: end; }
+.user-login { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 15px;
+  color: #07110e; background: var(--signal, #b7f34a); border: 1px solid var(--signal, #b7f34a);
+  font: 600 12px/1 Inter, system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+.user-login:hover { filter: brightness(1.08); }
+.user-login:disabled { opacity: 0.5; cursor: default; }
+.user-avatar-button { display: inline-flex; align-items: center; gap: 4px; padding: 2px; color: var(--muted, #80958d);
+  background: transparent; border: 1px solid transparent; border-radius: 18px; cursor: pointer; }
+.user-avatar-button:hover, .user-avatar-button[aria-expanded=true] { border-color: var(--line, #1b342b); background: #0e1f1a; }
+.user-login:focus-visible, .user-avatar-button:focus-visible, .user-item:focus-visible { outline: 2px solid var(--cyan, #64d8cb); outline-offset: 2px; }
+.user-avatar { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%;
+  color: #fff; font: 600 12px/1 Inter, system-ui, sans-serif; letter-spacing: 0.02em; user-select: none; }
+.user-avatar.large { width: 40px; height: 40px; font-size: 15px; flex: none; }
+.user-caret { font-size: 10px; padding-right: 4px; }
+.user-pop {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 1000; width: 280px;
+  display: flex; flex-direction: column; gap: 8px; padding: 12px 0;
+  background: var(--panel, #0b1713); color: #e7f0ec; border: 1px solid var(--line, #1b342b); border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45); font: 13px/1.35 Inter, system-ui, sans-serif;
+}
+.user-pop > * { margin-left: 14px; margin-right: 14px; }
+.user-pop hr { margin: 2px 0; border: 0; border-top: 1px solid var(--line, #1b342b); }
+.user-pop-head { display: flex; align-items: center; gap: 10px; }
+.user-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.user-who b { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-who small, .user-pop-note { color: var(--muted, #80958d); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.user-pop-note { white-space: nowrap; }
+.user-roles { display: flex; flex-wrap: wrap; gap: 4px; }
+.user-roles i { color: var(--amber, #f0bd63); font-size: 12px; }
+.user-role { padding: 2px 8px; border-radius: 10px; font-size: 11px; color: var(--signal, #b7f34a); border: 1px solid #3c5a1e; background: #13230f; }
+.user-pop .user-item { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 0; padding: 8px 14px;
+  color: inherit; background: transparent; border: 0; text-align: left; text-decoration: none; font: inherit; cursor: pointer; }
+.user-pop .user-item:hover, .user-pop .user-item:focus { background: #12261f; }
+.user-item small { color: var(--muted, #80958d); font-size: 11px; }
+.user-item.danger { color: var(--red, #ff786d); }
+.user-pop.warn { flex-direction: row; align-items: flex-start; padding: 10px 14px; border-color: #d98a00; color: var(--amber, #f0bd63); }
+.user-pop.warn > * { margin: 0; }
+.user-pop-close { margin-left: auto; color: inherit; background: transparent; border: 0; font-size: 16px; line-height: 1; cursor: pointer; }
+/* 1.62.0: the sign-in screen when the sign-in is required;
+   1.64.0: the same look as the sign-in pages of Keycloak (theme «aftertime»): dark, ring logo, signal green button */
+.login-gate { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; align-items: center; padding: 64px 16px 32px;
+  overflow: auto; color: #e7f0ec; font-family: Inter, system-ui, sans-serif;
+  background: radial-gradient(ellipse at 50% -20%, rgba(183, 243, 74, 0.08), transparent 60%), #07110e; }
+.login-brand { position: relative; margin: 0 0 26px; padding-left: 52px; }
+.login-brand i { position: absolute; left: 0; top: 2px; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--signal, #b7f34a);
+  box-shadow: inset 0 0 0 8px #07110e, inset 0 0 0 9px var(--signal, #b7f34a); }
+.login-brand b { display: block; font: 600 18px/24px Inter, system-ui, sans-serif; letter-spacing: 0.18em; }
+.login-brand small { display: block; margin-top: 2px; font: 500 10px/16px Inter, system-ui, sans-serif; letter-spacing: 0.14em; color: var(--muted, #80958d); }
+.login-card { display: flex; flex-direction: column; gap: 14px; width: min(420px, 100%); padding: 26px 28px 24px;
+  background: var(--panel, #0b1713); color: #e7f0ec; border: 1px solid var(--line, #1b342b); border-top: 2px solid var(--signal, #b7f34a);
+  border-radius: 10px; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.5); }
+.login-card b { font-size: 20px; font-weight: 600; }
+.login-card small { font-size: 13px; line-height: 1.45; }
+.login-card small.muted { color: var(--muted, #80958d); }
+.login-card small.warn { padding: 8px 10px; background: #231c0f; border-left: 3px solid var(--amber, #f0bd63); border-radius: 6px; }
+.login-card button { height: 42px; padding: 0 18px; color: #07110e; background: var(--signal, #b7f34a); border: 1px solid var(--signal, #b7f34a);
+  border-radius: 21px; font: 600 14px/1 Inter, system-ui, sans-serif; cursor: pointer; }
+.login-card button:hover { filter: brightness(1.08); }
+.login-card button:disabled { opacity: 0.5; cursor: default; }
+.login-card button:focus-visible { outline: 2px solid var(--cyan, #64d8cb); outline-offset: 2px; }

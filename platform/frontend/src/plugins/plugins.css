@@ -256,6 +256,7 @@
 .agent-banner { flex: none; margin: 0; padding: 6px 10px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); }
 .agent-banner.warn { color: var(--amber); border-color: #f0bd6366; background: #1b1a0f; }
 .agent-banner.error { color: var(--red); border-color: #ff786d66; background: #1f1110; }
+.agent-banner.grant { color: #7fd6a8; border-color: #3f9b7066; background: #0f1b15; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 /* 1.27.0: the core rule .error (styles.css) is a fixed bar under the header - an error inside the conversation stays in place */
 .agent-banner.error { position: static; inset: auto; z-index: auto; }
 .agent-tabs { flex: none; display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
@@ -465,6 +466,11 @@
 .dev-table td.task-no span { margin-right: 6px; }
 .b24-link { display: inline-flex; align-items: center; vertical-align: -2px; color: var(--muted) !important; padding: 2px; border-radius: 4px; }
 .b24-link:hover { color: var(--cyan) !important; background: #64d8cb1f; }
+/* 0.16.0: the time counter of the task right of its number */
+.task-timer { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; border: 1px solid transparent; background: transparent; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; cursor: pointer; }
+.task-timer:hover:not(:disabled) { color: var(--cyan); background: #64d8cb1f; }
+.task-timer.running { color: var(--cyan); border-color: #64d8cb66; }
+
 .agent-icon { border: 1px solid transparent; background: none; padding: 1px; border-radius: 5px; cursor: pointer; line-height: 0; }
 .agent-icon:hover { border-color: var(--line); background: #0f1f19; }
 .agent-icon:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
@@ -764,3 +770,158 @@ button.task-chat-tick.pending:hover, button.task-chat-tick.pending:focus-visible
 .stage-state.queued, .stage-run.queued small { color: #ffd84a; }
 .stage-state.queued { background: #ffd84a1a; }
 .stage-covers { display: block; color: #4ea3ff; }
+/* 1.61.0: the panel icons are pinned to the top right corner of the agent tab (they do not move when a panel opens);
+   the rightmost column leaves room for them */
+.agents-tab-page.panels { position: relative; }
+.agents-tab-toggles { position: absolute; top: 12px; right: 16px; z-index: 3; }
+.agents-tab-toggles .agents-panel-toggles { margin-left: 0; padding-left: 0; border-left: 0; }
+.agents-panel-toggles .icon-toggle:disabled { opacity: .35; cursor: default; background: none; }
+.agents-panel-toggles .icon-toggle.attn { color: var(--amber); border-color: var(--amber); animation: agent-plan-attn 1.2s ease-in-out infinite; }
+@keyframes agent-plan-attn { 50% { background: #ffc84733; } }
+@media (prefers-reduced-motion: reduce) { .agents-panel-toggles .icon-toggle.attn { animation: none; } }
+.agents-tab-page.panels > .agents-tab-main:last-child .agent-head-title { padding-right: 140px; }
+.agents-tab-page.panels > :last-child:not(.agents-tab-main) { margin-top: 36px; height: calc(100% - 36px); }
+/* 1.61.0: the panel «План» - the whole height right of the conversation, the decision at the bottom */
+.agents-tab-page.panels > .agent-plan { min-width: 0; height: 100%; box-sizing: border-box; }
+.agent-plan { border-color: #64d8cb55; }
+.agent-plan > header select { max-width: 55%; padding: 2px 6px; font-size: 12px; }
+.agent-plan-state { font-size: 12px; color: var(--muted); padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.agent-plan-state.pending { color: var(--amber); border-color: var(--amber); }
+.agent-plan-state.approved { color: var(--signal); border-color: #3f9b7066; }
+.agent-plan-state.denied { color: var(--red); }
+.agent-plan-body { font-size: 14px; line-height: 1.55; padding-right: 4px; }
+.agent-plan-decide { flex: none; display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--amber); padding-top: 10px; margin-top: 6px; }
+.agent-plan-note { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
+/* 1.61.1: readable answers of the agent - wider message, tables with borders and horizontal scroll, headings, lists, code */
+.agent-msg.assistant { max-width: min(1400px, 98%); }
+.agent-md { font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-md p { margin: 6px 0; }
+.agent-md h1, .agent-md h2, .agent-md h3, .agent-md h4 { margin: 12px 0 6px; line-height: 1.3; color: #e7f0ec; }
+.agent-md h1 { font-size: 18px; } .agent-md h2 { font-size: 16px; } .agent-md h3, .agent-md h4 { font-size: 14px; }
+.agent-md ul, .agent-md ol { margin: 6px 0; padding-left: 22px; }
+.agent-md li { margin: 2px 0; }
+.agent-md li > p { margin: 2px 0; }
+.agent-md strong { color: #f2f7f4; }
+.agent-md a { color: var(--cyan); }
+.agent-md :not(pre) > code { background: #08120f; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 12.5px; font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.agent-md blockquote { margin: 6px 0; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.agent-md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.agent-md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 8px 0; font-size: 13px; line-height: 1.4; overflow-wrap: normal; }
+.agent-md th, .agent-md td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; }
+.agent-md th { background: #102a22; color: #e7f0ec; font-weight: 600; white-space: nowrap; position: sticky; top: 0; }
+.agent-md tbody tr:nth-child(even) td { background: #0e1d18; }
+.agent-md tbody tr:hover td { background: #133128; }
+.agent-md td { min-width: 110px; max-width: 420px; }
+.agent-md td code { white-space: nowrap; overflow-wrap: normal; }
+.agent-md th[align="right"], .agent-md td[align="right"] { text-align: right; }
+.agent-md th[align="center"], .agent-md td[align="center"] { text-align: center; }
+
+/* 1.76.0: «Статистика ранера» - the button next to «Ліміти Claude» / the runner line and its window */
+.runner-stats-open { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; font-size: 12px; }
+.runner-stats-open:hover { color: var(--cyan); border-color: #315147; background: #64d8cb14; }
+.runner-stats-dialog { width: min(1000px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid #315147; border-radius: 8px; background: #0d201b; color: #d6e4de; }
+.runner-stats-dialog::backdrop { background: #000a; }
+.runner-stats { display: flex; flex-direction: column; gap: 14px; padding: 14px 18px 18px; font-size: 13px; }
+.runner-stats header { display: flex; align-items: center; gap: 8px; position: sticky; top: 0; background: #0d201b; padding-bottom: 6px; border-bottom: 1px solid #1f3a33; }
+.runner-stats header h3 { margin: 0; font-size: 16px; }
+.runner-stats header .spacer { flex: 1; }
+.runner-stats h4 { margin: 0 0 6px; font-size: 13px; color: #9fd8c6; text-transform: uppercase; letter-spacing: .04em; }
+.runner-stats-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.runner-stats-table th, .runner-stats-table td { padding: 4px 8px; border-bottom: 1px solid #1f3a33; text-align: left; vertical-align: top; }
+.runner-stats-table th { color: var(--muted); font-weight: 500; }
+.runner-stats-table small { color: var(--muted); }
+.runner-stats-table tr.used td { color: #fff; }
+.runner-stats .ok { color: #43d17a; } .runner-stats .bad { color: #ff7a6e; }
+.runner-stats .plugin-note.warn { color: #ffd84a; }
+.runner-stats-limit { padding: 6px 0; border-bottom: 1px solid #1f3a33; }
+.runner-stats-windows { display: grid; gap: 4px; margin: 6px 0 4px; }
+.runner-stats-window { display: grid; grid-template-columns: 90px minmax(120px, 260px) 110px 1fr; align-items: center; gap: 10px; }
+.runner-stats-bar { height: 8px; border-radius: 4px; background: #1f3a33; overflow: hidden; }
+.runner-stats-bar i { display: block; height: 100%; background: #43d17a; }
+.runner-stats-window.warning .runner-stats-bar i { background: #ffd84a; }
+.runner-stats-window.rejected .runner-stats-bar i { background: #ff5a5a; }
+.runner-stats-window.rejected span:nth-child(3) { color: #ff7a6e; }
+.runner-stats-window.unknown { color: var(--muted); }
+.runner-stats-total b { color: #fff; }
+@media (max-width: 640px) { .runner-stats-window { grid-template-columns: 70px 1fr 80px; } .runner-stats-window small { grid-column: 1 / -1; } }
+
+/* 1.78.0: «Розробка → Налаштування» - its views as tabs on top */
+.dev-settings-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid #1f3a33; }
+.dev-settings-tabs button { padding: 5px 12px; border: 1px solid #315147; border-radius: 6px; background: #10241e; color: #9fb3ab; font-size: 13px; cursor: pointer; }
+.dev-settings-tabs button:hover { color: #fff; border-color: #64d8cb; }
+.dev-settings-tabs button.active { color: #fff; border-color: #64d8cb; background: #0d201b; box-shadow: inset 0 -2px 0 #64d8cb; }
+
+/* 1.80.0: a picture in a window on the same page */
+.image-viewer { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; padding: 0; border: 0; background: transparent; color: #e8f1ed; }
+.image-viewer::backdrop { background: #000000d9; }
+.image-viewer[open] { display: flex; flex-direction: column; }
+.image-viewer-head { display: flex; align-items: center; gap: 6px; padding: 8px 12px; background: #07110ecc; }
+.image-viewer-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.image-viewer-name small { color: #9fb3ab; }
+.image-viewer-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid #315147;
+  border-radius: 6px; background: #10241e; color: #e8f1ed !important; font-size: 16px; text-decoration: none; cursor: pointer; }
+.image-viewer-btn:hover { border-color: #64d8cb; color: #fff !important; }
+.image-viewer-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px 56px; }
+.image-viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; box-shadow: 0 8px 40px #000a; cursor: default; }
+.image-viewer-btn.prev, .image-viewer-btn.next { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 56px; font-size: 26px; }
+.image-viewer-btn.prev { left: 8px; } .image-viewer-btn.next { right: 8px; }
+
+/* 0.20.0 (1.81.0): the list of tasks - colored stages and statuses, sorted and filtered columns, the photo of the executor */
+.dev-chip { --chip: #9fb3ab; display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--chip) 60%, transparent);
+  background: color-mix(in srgb, var(--chip) 18%, transparent); color: color-mix(in srgb, var(--chip) 70%, #fff); font-size: 12px; white-space: nowrap; }
+.dev-task-meta .dev-chip { margin-right: 4px; }
+.dev-table th.sortable button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
+.dev-table th.sortable button i { font-style: normal; margin-left: 4px; opacity: .45; font-size: 10px; }
+.dev-table th.sorted { color: #fff; } .dev-table th.sorted button i { opacity: 1; color: var(--cyan); }
+.dev-table tr.dev-filters th { padding: 2px 6px 6px; }
+.dev-table tr.dev-filters input, .dev-table tr.dev-filters select { width: 100%; min-width: 60px; padding: 2px 6px; font-size: 12px; }
+.dev-person-link { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
+.dev-person-link:hover span { color: var(--cyan); text-decoration: underline; }
+.dev-person .task-avatar, .dev-person .task-avatar-letter { flex: none; }
+
+/* 0.20.0: «Налаштування → Задачі» */
+.tasks-settings { display: flex; flex-direction: column; gap: 18px; max-width: 1100px; }
+.tasks-settings-part { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.tasks-settings-part h3 { margin: 0 0 8px; font-size: 15px; }
+.tasks-settings-part h4 { margin: 10px 0 6px; font-size: 13px; color: var(--muted); }
+.tasks-types input:not([type=color]) { width: 100%; }
+.tasks-types input[type=color], .tasks-color input[type=color] { width: 36px; height: 24px; padding: 0; border: 0; background: none; cursor: pointer; }
+.tasks-types-move { white-space: nowrap; }
+.tasks-colors { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.tasks-colors h4 { flex-basis: 100%; }
+.tasks-color { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 0.20.1: the filter of a column in its title - no extra row */
+.dev-table th.sortable { position: relative; }
+.dev-table th .dev-filter-btn, .dev-table th .dev-filter-clear { margin-left: 4px; padding: 1px 3px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; vertical-align: middle; opacity: .55; }
+.dev-table th:hover .dev-filter-btn, .dev-table th .dev-filter-btn.on { opacity: 1; }
+.dev-table th .dev-filter-btn.on { color: var(--cyan); background: #64d8cb1f; }
+.dev-table th .dev-filter-clear { font-size: 10px; opacity: .8; } .dev-table th .dev-filter-clear:hover { color: #ff7a6e; }
+.dev-table th.filtered > button:first-child { color: var(--cyan); }
+.dev-filter-pop { position: absolute; z-index: 20; top: calc(100% + 2px); left: 4px; min-width: 180px; padding: 6px; border: 1px solid #315147; border-radius: 6px; background: #0d201b; box-shadow: 0 6px 20px #0008; font-weight: 400; }
+.dev-filter-pop input, .dev-filter-pop select { width: 100%; padding: 3px 6px; font-size: 12px; }
+
+/* 1.84.0: the type of the task and the link to it in the header of the agent window */
+.agent-task-type { --type: #9fb3ab; flex: none; padding: 1px 8px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--type) 60%, transparent);
+  background: color-mix(in srgb, var(--type) 18%, transparent); color: color-mix(in srgb, var(--type) 70%, #fff); font-size: 12px; white-space: nowrap; }
+.agent-task-link { flex: none; display: inline-flex; align-items: center; padding: 3px; border-radius: 4px; color: var(--muted) !important; }
+.agent-task-link:hover { color: var(--cyan) !important; background: #64d8cb1f; }
+
+/* 1.85.0: the timer that cannot start and its error beside the button */
+.task-timer-wrap { position: relative; display: inline-flex; align-items: center; }
+.task-timer.off { opacity: .55; }
+.task-timer-error { position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); z-index: 30; width: max-content; max-width: 420px;
+  padding: 4px 8px; border: 1px solid #ff7a6e88; border-radius: 6px; background: #2a1210; color: #ffb3ab; font-size: 12px; line-height: 1.35; cursor: pointer; box-shadow: 0 4px 14px #0008; }
+
+/* 1.85.0: the stage changed from its chip, «Завершити» in the card */
+.stage-picker { position: relative; display: inline-flex; align-items: center; }
+.stage-picker-btn { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.stage-picker-btn i { font-style: normal; font-size: 10px; color: var(--muted); opacity: 0; }
+.stage-picker:hover .stage-picker-btn i, .stage-picker-btn[aria-expanded=true] i { opacity: 1; }
+.stage-picker-pop { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; display: flex; flex-direction: column; gap: 2px; min-width: 170px; padding: 6px;
+  border: 1px solid #315147; border-radius: 6px; background: #0d201b; box-shadow: 0 6px 20px #0008; }
+.stage-picker-pop button { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border: 0; border-radius: 4px; background: none; color: #e8f1ed; text-align: left; cursor: pointer; }
+.stage-picker-pop button:hover { background: #64d8cb1f; } .stage-picker-pop button.current { background: #64d8cb14; }
+.task-action-error { color: #ffb3ab; font-size: 12px; } .task-action-error.inline { margin-left: 6px; cursor: pointer; }
+.task-complete { padding: 2px 10px; border: 1px solid #43d17a88; border-radius: 4px; background: #43d17a14; color: #8ff0b4; font-size: 12px; cursor: pointer; }
+.task-complete:hover:not(:disabled) { background: #43d17a2e; color: #fff; }

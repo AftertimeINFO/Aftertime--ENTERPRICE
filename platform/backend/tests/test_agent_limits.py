@@ -72,3 +72,13 @@ def test_waiting_line_shows_five_hour_and_weekly_use():
     assert view[0]["utilization"] == 1.0 and view[1].get("unknown") and view[1]["utilization"] is None
     after = limits.limits_view(data, now + timedelta(hours=4))
     assert after[0]["utilization"] is None and after[0]["status"] == "allowed"
+
+
+def test_resumed_conversation_counts_from_the_earlier_total():
+    # 1.78.0: session b1a0278d on 03.12 - a turn failed at 49.92, the conversation resumed from 43.37 and reported 47.91:
+    # the turn cost 4.54 (its tokens - $4.55 by the price table), not 47.91
+    costs = limits.recount([{"cost_total": 43.37}, {"cost_total": 49.92}, {"cost_total": 47.91}])
+    assert costs == [43.37, round(49.92 - 43.37, 6), round(47.91 - 43.37, 6)]
+    assert limits.cost_delta(47.91, 49.92, True, [43.37, 49.92]) == 47.91 - 43.37
+    assert limits.cost_delta(0.5, 49.92, True, [43.37, 49.92]) == 0.5        # no earlier total under it - from zero
+    assert limits.cost_delta(47.91, 49.92, False, [43.37, 49.92]) == 47.91   # another chain - from zero

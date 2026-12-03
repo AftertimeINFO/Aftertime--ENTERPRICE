@@ -19,7 +19,7 @@ import "@xyflow/react/dist/style.css";
 import { api, storedEnvironment, storeEnvironment, type PortContract, type Row, type Workspace } from "./api";
 import { BpmnCollaboration, BpmnEditor } from "./BpmnEditor";
 import { processCatalog, processIdOf } from "./testBindings";
-import { AppTabsBar, MAIN_TAB, ProcessTabPage, loadTabs, newAgentKey, newAgentTitle, saveTabs, type AppTab } from "./AppTabs";
+import { AppTabsBar, MAIN_TAB, ProcessTabPage, loadTabs, newAgentKey, newAgentTitle, saveTabs, sectionKey, type AppTab } from "./AppTabs";
 import { defaultProcess, hasSystemModel, inPack, readStoredPack, selectablePacks, storePack } from "./packs";
 import { ResultsView } from "./ResultsView";
 import { TestsView } from "./TestsView";
@@ -55,6 +55,7 @@ import {
   resolveSeriesNodeId,
 } from "./chartNavigation";
 import { DEFAULT_SCENARIO_ID, runModelVersionId, shouldAutoStartDefaultScenario } from "./startup";
+import { UserMenu } from "./auth/UserMenu";
 import { scenarioForModel, selectableModels } from "./modelNavigation";
 import { StandPrepView } from "./StandPrepView";
 import { ApiTestsView } from "./ApiTestsView";
@@ -615,13 +616,55 @@ export default function App() {
   const markTab = (key: string, mark: AgentMark) => setAppTabs((current) => ({
     ...current, tabs: current.tabs.map((item) => item.key === key && item.kind === "agent" ? { ...item, mark } : item),
   }));
-  const closeTab = (key: string) => setAppTabs((current) => {
-    const index = current.tabs.findIndex((item) => item.key === key);
-    const tabs = current.tabs.filter((item) => item.key !== key);
-    const active = current.active !== key ? current.active : (tabs[Math.min(index, tabs.length - 1)]?.key || MAIN_TAB);
-    return { tabs, active };
+  // 1.60.0: a section's tab shows the main page with its section where the person left it
+  const showSectionTab = (tab: AppTab | undefined) => {
+    if (tab?.kind === "section") go(tab.mode as Mode, { id: tab.id ?? null, tab: tab.tab ?? null });
+  };
+  const closeTab = (key: string) => {
+    const index = appTabs.tabs.findIndex((item) => item.key === key);
+    const tabs = appTabs.tabs.filter((item) => item.key !== key);
+    if (!tabs.length) return;  // the last tab stays: there is always something to show
+    const next = appTabs.active !== key ? appTabs.active : tabs[Math.min(index, tabs.length - 1)].key;
+    setAppTabs({ tabs, active: next });
+    if (appTabs.active === key) showSectionTab(tabs.find((item) => item.key === next));
+  };
+  // 1.75.0: a tab dragged onto another goes before or after it
+  const moveTab = (key: string, target: string, after: boolean) => setAppTabs((current) => {
+    const moved = current.tabs.find((item) => item.key === key);
+    if (!moved || key === target) return current;
+    const rest = current.tabs.filter((item) => item.key !== key);
+    const index = rest.findIndex((item) => item.key === target);
+    if (index < 0) return current;
+    rest.splice(after ? index + 1 : index, 0, moved);
+    return { ...current, tabs: rest };
   });
-  const activateTab = (key: string) => setAppTabs((current) => ({ ...current, active: key }));
+  const activateTab = (key: string) => {
+    setAppTabs((current) => ({ ...current, active: key }));
+    showSectionTab(appTabs.tabs.find((item) => item.key === key));
+  };
+  // 1.60.0: the main page always belongs to the tab of its section - opened once, then shown again (not repeated)
+  useEffect(() => {
+    setAppTabs((current) => {
+      const key = sectionKey(mode);
+      const shown = current.tabs.find((item) => item.key === current.active);
+      if (current.active !== MAIN_TAB && shown && shown.kind !== "section") return current;
+      if (current.active === key && shown) return current;
+      const exists = current.tabs.some((item) => item.key === key);
+      const sections = current.tabs.filter((item) => item.kind === "section").length;
+      const tab: AppTab = { key, kind: "section", title: MODE_TITLE[mode], mode };
+      const tabs = exists ? current.tabs : [...current.tabs.slice(0, sections), tab, ...current.tabs.slice(sections)];
+      return { tabs, active: key };
+    });
+  }, [mode, appTabs.active]);
+  // 1.60.0: the section's tab remembers the test and the inner tab it shows
+  useEffect(() => {
+    setAppTabs((current) => {
+      const key = sectionKey(mode);
+      const tab = current.tabs.find((item) => item.key === key);
+      if (!tab || tab.kind !== "section" || (tab.id === testId && tab.tab === sectionTab)) return current;
+      return { ...current, tabs: current.tabs.map((item) => item.key === key ? { ...tab, id: testId, tab: sectionTab } : item) };
+    });
+  }, [mode, testId, sectionTab]);
   const openTestTab = (id: string, title?: string) => {
     openTab({ key: `test:${id}`, kind: "test", title: title || id, testId: id });
     if (!title) api.test(id).then((item) => renameTab(`test:${id}`, item.title || id)).catch(() => {});
@@ -650,7 +693,8 @@ export default function App() {
     if (!replayNonces.has(key)) replayNonces.set(key, Date.now());
     return replayNonces.get(key) as number;
   };
-  const activeTab = appTabs.tabs.find((item) => item.key === appTabs.active) || null;
+  // a tab with a page of its own (a test, a process, an agent); a section's tab shows the main page
+  const activeTab = appTabs.tabs.find((item) => item.key === appTabs.active && item.kind !== "section") || null;
   const testing = mode === "tests" || mode === "results" || mode === "prep" || mode === "api" || mode === "contours" || mode === "pipelines";
   // 1.9.0: the section «Розробка» (plugins) is a full page too, without the model and contour controls
   const devMode = mode === "dev";
@@ -864,7 +908,9 @@ export default function App() {
             Розробка
           </button>
         </div>
-        <div className="version" hidden={testing || devMode}>
+        {/* 1.62.1: an empty status and version («— v—») are not shown */}
+        <div className="version" hidden={testing || devMode || !(mode === "process" ? workflow?.version?.version
+          : mode === "participants" ? assembly?.assembly?.version : viewVersion?.version)}>
           <span
             className={
               mode === "process"
@@ -889,6 +935,8 @@ export default function App() {
               : viewVersion?.version}
           </b>
         </div>
+        {/* 1.62.1: the user's menu - in the top right corner */}
+        <UserMenu />
       </header>
       {error && (
         <div className="error">
@@ -897,8 +945,8 @@ export default function App() {
         </div>
       )}
       {/* The bar stays even with the section alone: the tabs never vanish from under the person (env_ai_dev#24). */}
-      <AppTabsBar mainTitle={MODE_TITLE[mode]} tabs={appTabs.tabs} active={appTabs.active} onActivate={activateTab} onClose={closeTab} />
-      {appTabs.tabs.map((tab) => <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
+      <AppTabsBar tabs={appTabs.tabs} active={appTabs.active} onActivate={activateTab} onClose={closeTab} onMove={moveTab} />
+      {appTabs.tabs.map((tab) => tab.kind === "section" ? null : <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
         <ErrorBoundary key={tab.key}>{tab.kind === "agent"
           ? <AgentSessionTab sessionId={tab.sessionId} onError={setError} onTitle={(title) => renameTab(tab.key, title)} onMark={(mark) => markTab(tab.key, mark)}
               onOpenTab={openPluginTab} />
@@ -1183,7 +1231,8 @@ export default function App() {
         />}
         </>}
       </section>
-      {mode !== "tests" && mode !== "results" && !processOnly && !devMode && <Monitor
+      {/* 1.83.0: the runtime console belongs to the model pages; the full pages of testing (contours, pipelines, API...) have none */}
+      {!testing && !processOnly && !devMode && <Monitor
         w={{ ...w, observables }}
         graphRows={graphRows}
         run={run}

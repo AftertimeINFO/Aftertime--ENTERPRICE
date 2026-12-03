@@ -1,0 +1,28 @@
+/* Plugin «Віддалений доступ» (1.54.0) */
+.remote-view { display: flex; flex-direction: column; gap: 10px; }
+.remote-group h4 { display: flex; gap: 10px; align-items: baseline; margin: 6px 0; cursor: pointer; user-select: none; }
+.remote-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
+.remote-card { border: 1px solid #3c4a45; border-radius: 6px; padding: 8px 10px; background: #ffffff06; display: flex; flex-direction: column; gap: 4px; }
+.remote-card.up { border-color: #3f9b70; }
+.remote-card.down { opacity: 0.65; }
+.remote-card.active { outline: 2px solid #f0c27a; }
+.remote-card-head { display: flex; gap: 8px; align-items: center; }
+.remote-dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7a75; flex: none; }
+.remote-card.up .remote-dot { background: #3fbf7f; }
+.remote-card.down .remote-dot { background: #c0573f; }
+.remote-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.remote-window { position: fixed; z-index: 60; right: 16px; bottom: 16px; width: min(1100px, calc(100vw - 32px)); height: min(720px, calc(100vh - 80px));
+  display: flex; flex-direction: column; background: #0f1714; border: 1px solid #4b5b55; border-radius: 8px; box-shadow: 0 12px 40px #000a; }
+.remote-window.wide { inset: 56px 12px 12px 12px; width: auto; height: auto; }
+.remote-window-bar { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border-bottom: 1px solid #33413c; }
+.remote-badge { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #2e5d46; }
+.remote-frame { flex: 1; width: 100%; border: 0; background: #000; border-radius: 0 0 8px 8px; }
+@media (max-width: 700px) { .remote-window, .remote-window.wide { inset: 8px; width: auto; height: auto; } }
+.remote-badge.control { background: #6b4a1e; }
+.remote-log { border: 1px solid #3c4a45; border-radius: 6px; padding: 8px 10px; }
+
+/* 1.68.0: password of a node in its panel */
+.remote-password { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 0.92em; }
+.remote-password .ok { color: var(--ok, #3fb950); }
+.remote-password .secret-edit { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.remote-password input[type="password"] { width: 12em; }
