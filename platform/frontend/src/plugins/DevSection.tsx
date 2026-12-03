@@ -101,6 +101,7 @@ export function DevSection({ onError, onOpenTab }: { onError: (message: string) 
   const View = active ? PLUGIN_VIEWS[active.plugin.id][active.item.id] : null;
   return <div className="dev-section">
     <nav className="dev-nav" aria-label="Подання розділу «Розробка»">
+      {/* 1.99.0: the right-hand place of 1.97.0 was withdrawn - «EDT» is a section of the top menu */}
       {mainEntries.map((entry) => <button key={entry.key} className={!inSettings && active?.key === entry.key ? "active" : ""} title={entry.item.description || ""} onClick={() => pick(entry.key)}>
         <b>{entry.item.title}</b><small>{entry.plugin.name}</small>
       </button>)}

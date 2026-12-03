@@ -16,7 +16,7 @@ export function inPack<T extends Row>(rows: T[], pack: Row | undefined, key: "pr
 
 /** A pack without a system model has only processes: the graph, events and participants are not there. */
 export function hasSystemModel(pack: Row | undefined): boolean {
-  return !pack || !!pack.projects?.length;
+  return !!pack?.projects?.length;  // 1.98.0: no system models any more (the energy system was removed)
 }
 
 /**

@@ -6,8 +6,7 @@
 .dev-nav button:hover { color: #e7f0ec; background: var(--panel); }
 .dev-nav button small { display: none; }
 .dev-nav button.active { color: var(--signal); border-color: #b7f34a55; background: var(--panel); }
-.dev-nav button.manager { margin-left: auto; }
-.dev-nav .plugin-note { margin: 0; }
+.dev-nav button.manager { margin-left: auto; }.dev-nav .plugin-note { margin: 0; }
 .dev-main { min-width: 0; }
 .dev-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 8px; }
 .dev-head h2 { margin: 0; font-size: 16px; }

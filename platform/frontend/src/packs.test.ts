@@ -24,7 +24,7 @@ describe("model packs in the interface", () => {
   it("knows when a pack has no system model", () => {
     expect(hasSystemModel(packs[0])).toBe(true);
     expect(hasSystemModel(packs[1])).toBe(false);
-    expect(hasSystemModel(undefined)).toBe(true);
+    expect(hasSystemModel(undefined)).toBe(false);  // 1.98.0: no system models without a pack
   });
 });
 

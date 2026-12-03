@@ -30,7 +30,7 @@ export const sectionKey = (mode: string) => `section:${mode}`;
 /** 1.60.0: the icon of every section - its tab is told apart at a glance. */
 export const SECTION_ICON: Record<string, string> = {
   model: "◎", process: "⬡", events: "ϟ", participants: "⚇", tests: "☑", results: "▦", prep: "⚙", api: "⇄",
-  contours: "◫", pipelines: "⛓", dev: "⌨",
+  contours: "◫", pipelines: "⛓", dev: "⌨", edt: "{ }",
 };
 
 /** 1.29.0: the key of a new agent's tab - one per task (a second click shows the same tab), one without a task. */
@@ -40,11 +40,16 @@ export const newAgentTitle = (taskId?: string) => taskId ? `Новий аген�
 export const MAIN_TAB = "main";
 const STORE = "aftertime.app-tabs";
 
+const REMOVED_SECTIONS = ["model", "events", "participants"];
+
 export function loadTabs(): { tabs: AppTab[]; active: string } {
   try {
     const stored = JSON.parse(window.localStorage.getItem(STORE) || "null");
     if (stored && Array.isArray(stored.tabs)) {
-      const tabs = stored.tabs.filter((tab: Row) => tab && typeof tab.key === "string" && ["test", "process", "replay", "agent", "agent-new", "section"].includes(tab.kind)) as AppTab[];
+      const tabs = (stored.tabs.filter((tab: Row) => tab && typeof tab.key === "string" && ["test", "process", "replay", "agent", "agent-new", "section"].includes(tab.kind))
+        // 1.98.0: the sections «Модель», «Події», «Учасники та процеси» were removed; «BPMN 2.0» is now «Процес BPMN»
+        .filter((tab: Row) => !(tab.kind === "section" && REMOVED_SECTIONS.includes(tab.mode)))
+        .map((tab: Row) => tab.kind === "section" && tab.mode === "process" ? { ...tab, title: "Процес BPMN" } : tab)) as AppTab[];
       return { tabs, active: tabs.some((tab) => tab.key === stored.active) ? stored.active : MAIN_TAB };
     }
   } catch { /* no storage in this browser: start with the section only */ }
