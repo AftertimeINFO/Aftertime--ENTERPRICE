@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { request, type Row } from "../api";
-import { LEVEL_TITLES, type Level } from "./access";
+import { LEVEL_TITLES, canPreview, useAuthStatus, type Level } from "./access";
 import "./auth.css";
 
 /** 1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): «Доступ» - roles by sections of the menu, one-time invitations with
@@ -117,6 +117,7 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: string[]
 }
 
 function InvitesTab({ roles, onError }: { roles: Role[]; onError: (message: string) => void }) {
+  const previewAllowed = canPreview(useAuthStatus());   // 1.104.1: only a signed-in administrator of the stand
   const [rows, setRows] = useState<Row[]>([]);
   const [form, setForm] = useState({ roles: [] as string[], note: "", days: "7" });
   const [fresh, setFresh] = useState<{ id: string; link: string } | null>(null);
@@ -146,7 +147,7 @@ function InvitesTab({ roles, onError }: { roles: Role[]; onError: (message: stri
         <div className="access-actions">
           <button onClick={copy}>{copied ? "Скопійовано ✓" : "Копіювати"}</button>
           <a href={fresh.link} target="_blank" rel="noreferrer">Відкрити посилання</a>
-          <button className="primary" onClick={() => preview(fresh.id)} title="Відкрити Aftertime з правами запрошення (лише перегляд); запрошення не витрачається">Тестове підключення</button>
+          {previewAllowed && <button className="primary" onClick={() => preview(fresh.id)} title="Відкрити Aftertime з правами запрошення (лише перегляд); запрошення не витрачається">Тестове підключення</button>}
         </div>
       </div>}
     </section>
@@ -158,7 +159,7 @@ function InvitesTab({ roles, onError }: { roles: Role[]; onError: (message: stri
         <td>{when(row.expires_at)}</td><td>{row.created_by || "—"}<small>{when(row.created_at)}</small></td>
         <td>{row.used_by ? <>{row.used_by}<small>{when(row.used_at)}</small></> : "—"}</td>
         <td className="access-actions">
-          {row.state === "active" && <button onClick={() => preview(row.id)}>Тестове підключення</button>}
+          {row.state === "active" && previewAllowed && <button onClick={() => preview(row.id)}>Тестове підключення</button>}
           {row.state !== "used" && <button onClick={() => act(() => request<Row>(`/auth/admin/invites/${row.id}/reissue`, json("POST", {})), true)}>Нове посилання</button>}
           {row.state === "active" && <button className="danger-action" onClick={() => act(() => request<Row>(`/auth/admin/invites/${row.id}/revoke`, json("POST", {})))}>Відкликати</button>}
         </td>

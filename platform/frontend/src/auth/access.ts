@@ -56,6 +56,12 @@ export function isStandAdmin(status: AuthStatus | null | undefined): boolean {
   return !!status.user.stand_admin && !status.user.preview;
 }
 
+/** 1.104.1: the test connection - only a person signed in with the administration of the stand (never anonymous). */
+export function canPreview(status: AuthStatus | null | undefined): boolean {
+  const user = status?.user;
+  return !!user && user.kind === "user" && !!user.stand_admin && !user.preview;
+}
+
 export async function endPreview() {
   await fetch("/api/v1/auth/preview/end", { method: "POST" }).catch(() => null);
   try { sessionStorage.setItem("aftertime-access-tab", "invites"); } catch { /* storage off: the first tab */ }

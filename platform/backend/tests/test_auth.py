@@ -414,3 +414,47 @@ def test_sessions_follow_keycloak(client, monkeypatch):
         with SessionLocal() as db:
             sessions.end_subject(db, "u-follow")
             sessions.end_subject(db, "u-admin2")
+
+
+def test_preview_only_for_a_signed_in_administrator(client, rental_role):
+    """1.104.1: the test connection - only a person signed in with the administration of the stand; anonymous (even in the
+    optional mode), another role, a service account with the role «admin» - refused, the page does not offer it."""
+    from app.auth.roles_store import AuthInvite
+
+    with SessionLocal() as db:
+        admin_value = sessions.create(db, claims={"sub": "u-admin3", "preferred_username": "admin-test3"}, roles=["admin"],
+                                      id_token="x", client="127.0.0.1", hours=1)
+        rental_value = sessions.create(db, claims={"sub": "u-rental3", "preferred_username": "rental-test3"}, roles=["rental-admin"],
+                                       id_token="x", client="127.0.0.1", hours=1)
+    invite_id = None
+    try:
+        client.cookies.set(sessions.COOKIE, admin_value)
+        created = client.post("/api/v1/auth/admin/invites", json={"roles": ["rental-admin"], "days": 1}).json()
+        invite_id, token_value = created["id"], created["link"].rsplit("/", 1)[-1]
+        client.cookies.clear()
+        # anonymous (the fixture runs in the optional mode)
+        assert client.get(f"/api/v1/auth/invite/{token_value}").json()["can_preview"] is False
+        assert client.post(f"/api/v1/auth/invite/{token_value}/preview").status_code == 401
+        assert client.post(f"/api/v1/auth/admin/invites/{invite_id}/preview").status_code == 401
+        # a person without the administration of the stand
+        client.cookies.set(sessions.COOKIE, rental_value)
+        assert client.get(f"/api/v1/auth/invite/{token_value}").json()["can_preview"] is False
+        assert client.post(f"/api/v1/auth/invite/{token_value}/preview").status_code == 403
+        assert client.post(f"/api/v1/auth/admin/invites/{invite_id}/preview").status_code == 403
+        client.cookies.clear()
+        # a service account with the role «admin»
+        service = {"Authorization": "Bearer " + token({"azp": "aftertime-ci", "sub": "s9", "realm_access": {"roles": ["aftertime-admin"]}})}
+        assert client.post(f"/api/v1/auth/invite/{token_value}/preview", headers=service).status_code == 403
+        assert client.post(f"/api/v1/auth/admin/invites/{invite_id}/preview", headers=service).status_code == 403
+        # the signed-in administrator
+        client.cookies.set(sessions.COOKIE, admin_value)
+        assert client.get(f"/api/v1/auth/invite/{token_value}").json()["can_preview"] is True
+        assert client.post(f"/api/v1/auth/invite/{token_value}/preview").status_code == 200
+    finally:
+        client.cookies.clear()
+        with SessionLocal() as db:
+            sessions.end_subject(db, "u-admin3")
+            sessions.end_subject(db, "u-rental3")
+            if invite_id:
+                db.delete(db.get(AuthInvite, invite_id))
+            db.commit()

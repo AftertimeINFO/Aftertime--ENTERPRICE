@@ -51,6 +51,22 @@ def _admin(request: Request, write: bool = False) -> Identity | None:
     return identity
 
 
+def can_preview(identity: Identity | None) -> bool:
+    """1.104.1: the test connection - only a person signed in through Keycloak (not anonymous in any AUTH_MODE, not a
+    service account or an agent, not already in a test connection) with the administration of the stand."""
+    return (identity is not None and identity.kind == "user" and not identity.preview
+            and permissions.is_stand_admin(identity.roles))
+
+
+def _preview_admin(request: Request) -> Identity:
+    identity = _identity(request)
+    if identity is None:
+        raise HTTPException(401, "Тестове підключення доступне лише адміністратору, що увійшов в Aftertime")
+    if not can_preview(identity):
+        raise HTTPException(403, "Тестове підключення доступне лише адміністратору стенда, що увійшов в Aftertime")
+    return identity
+
+
 def _actor(identity: Identity | None) -> str:
     return identity.actor if identity else ""
 
@@ -207,8 +223,8 @@ def revoke_invite(invite_id: str, request: Request) -> dict[str, Any]:
 
 
 def _start_preview(request: Request, identity: Identity | None, row: AuthInvite) -> JSONResponse:
-    if identity is None or identity.kind != "user":
-        raise HTTPException(403, "Тестове підключення - для адміністратора, що увійшов в Aftertime")
+    if not can_preview(identity):
+        raise HTTPException(403, "Тестове підключення доступне лише адміністратору стенда, що увійшов в Aftertime")
     if invite_state(row) != "active":
         raise HTTPException(409, "Запрошення неактивне (використане, відкликане чи прострочене)")
     with SessionLocal() as db:
@@ -225,7 +241,7 @@ def _start_preview(request: Request, identity: Identity | None, row: AuthInvite)
 
 @router.post("/admin/invites/{invite_id}/preview")
 def preview_invite(invite_id: str, request: Request) -> JSONResponse:
-    identity = _admin(request, write=True)
+    identity = _preview_admin(request)
     with SessionLocal() as db:
         row = db.get(AuthInvite, invite_id)
     if row is None:
@@ -255,7 +271,7 @@ def invite_page(token: str, request: Request) -> dict[str, Any]:
     if row is None:
         raise HTTPException(404, "Посилання недійсне: запрошення немає або його перевипущено")
     identity = _identity(request)
-    real_admin = identity is not None and identity.kind == "user" and permissions.is_stand_admin(identity.roles) and not identity.preview
+    real_admin = can_preview(identity)
     known = permissions.all_roles()
     view = invite_view(row)
     return {"state": view["state"], "note": row.note, "expires_at": row.expires_at, "role_titles": view["role_titles"],
@@ -268,9 +284,7 @@ def invite_page(token: str, request: Request) -> dict[str, Any]:
 @router.post("/invite/{token}/preview")
 def invite_page_preview(token: str, request: Request) -> JSONResponse:
     """The test connection from the link itself: an administrator opened it and sees what the person will see."""
-    identity = _identity(request)
-    if identity is None or identity.preview or not permissions.is_stand_admin(identity.roles):
-        raise HTTPException(403, "Тестове підключення доступне лише адміністратору стенда, що увійшов в Aftertime")
+    identity = _preview_admin(request)
     with SessionLocal() as db:
         row = find_invite(db, token)
     if row is None:
