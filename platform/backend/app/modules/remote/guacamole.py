@@ -162,8 +162,10 @@ def tcp_open(host: str, port: int, timeout: float) -> bool:
 
 
 def client_address(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    return forwarded.split(",")[0].strip() or (request.client.host if request.client else "")
+    """1.106.0: the last hop of X-Forwarded-For - the one nginx added; the first ones are written by the client himself."""
+    from app.auth import client_address as _address  # noqa: PLC0415 - auth imports the modules
+
+    return _address(request)
 
 
 def allowed(address: str, rule: str) -> bool:

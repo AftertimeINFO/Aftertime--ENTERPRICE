@@ -536,6 +536,14 @@ def _body(response: httpx.Response) -> tuple[str, Any]:
 
 def _url(endpoint: Endpoint, request: dict[str, Any]) -> str:
     if request.get("url"):
+        # 1.106.0: a full address only on the server of the entry point - the credential of the entry point is attached
+        # to every step, so another host would receive it (and the server could be pointed at internal services)
+        from urllib.parse import urlsplit  # noqa: PLC0415
+
+        url, base = urlsplit(str(request["url"])), urlsplit(endpoint.url)
+        if (url.scheme, url.hostname, url.port) != (base.scheme, base.hostname, base.port):
+            raise TemplateError(f"точка {endpoint.id}: request.url {url.scheme}://{url.netloc} - не сервер точки входу "
+                                f"({base.scheme}://{base.netloc}); інший сервер - окрема точка входу контуру")
         return str(request["url"])
     return endpoint.url.rstrip("/") + "/" + str(request.get("path") or "").lstrip("/")
 

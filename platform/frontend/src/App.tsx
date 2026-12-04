@@ -28,11 +28,11 @@ import { parseRoute, routeHash } from "./testsCatalog";
 
 // 1.99.0 (вимога користувача 04.12): «EDT» (модуль «EDT (веб)») - розділ верхнього меню поруч із «Розробка»
 // 1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): «Доступ» - roles, invitations, people (an administrator of the stand)
-type Mode = "architecture" | "process" | "tests" | "results" | "prep" | "api" | "contours" | "pipelines" | "dev" | "edt" | "access";
-const MODE_TITLE: Record<Mode, string> = { architecture: "Архітектура", process: "Процес BPMN", tests: "Тести", results: "Результати", prep: "Підготовка", api: "API-тести", contours: "Контури", pipelines: "Пайплайни", dev: "Розробка", edt: "EDT", access: "Доступ" };
-const MODES: Mode[] = ["architecture", "process", "tests", "results", "prep", "api", "contours", "pipelines", "dev", "edt", "access"];
+type Mode = "architecture" | "process" | "tests" | "results" | "prep" | "api" | "contours" | "pipelines" | "dev" | "edt" | "itsm" | "access";
+const MODE_TITLE: Record<Mode, string> = { architecture: "Архітектура", process: "Процес BPMN", tests: "Тести", results: "Результати", prep: "Підготовка", api: "API-тести", contours: "Контури", pipelines: "Пайплайни", dev: "Розробка", edt: "EDT", itsm: "ITSM", access: "Доступ" };
+const MODES: Mode[] = ["architecture", "process", "tests", "results", "prep", "api", "contours", "pipelines", "dev", "edt", "itsm", "access"];
 // the order in which a person without the first sections lands on a section of the menu
-const MENU_ORDER: Mode[] = ["architecture", "tests", "results", "api", "contours", "pipelines", "prep", "dev", "edt", "access"];
+const MENU_ORDER: Mode[] = ["architecture", "tests", "results", "api", "contours", "pipelines", "prep", "dev", "edt", "itsm", "access"];
 import { type EventProgram } from "./eventDesigner";
 import { DEFAULT_SCENARIO_ID } from "./startup";
 import { UserMenu } from "./auth/UserMenu";
@@ -498,7 +498,7 @@ export default function App() {
   const activeTab = shownTabs.find((item) => item.key === appTabs.active && item.kind !== "section") || null;
   const testing = mode === "tests" || mode === "results" || mode === "prep" || mode === "api" || mode === "contours" || mode === "pipelines";
   // 1.9.0: the section «Розробка» (plugins) is a full page too, without the model and contour controls
-  const devMode = mode === "dev" || mode === "edt";
+  const devMode = mode === "dev" || mode === "edt" || mode === "itsm";   // 1.105.0: «ITSM» - a plugin page like «EDT»
   const accessMode = mode === "access";
   const fullPage = mode === "architecture" || testing || devMode || accessMode;  // 1.98.0: «Архітектура» is a page of its own
   const currentPack = selectablePacks(packs).find((pack) => pack.id === packId);
@@ -545,9 +545,9 @@ export default function App() {
           </span>
         </div>
         <div className="title">
-          <small>{activeTab ? "ВКЛАДКА" : accessMode ? "РОЛІ · ЗАПРОШЕННЯ · КОРИСТУВАЧІ" : mode === "edt" ? "КОНФІГУРАЦІЯ 1С" : devMode ? "ІНТЕРФЕЙС РОЗРОБНИКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : mode === "architecture" ? "ВИМОГИ · ФУНКЦІЇ · ПРОЦЕСИ" : "ПРОЦЕС BPMN 2.0"}</small>
+          <small>{activeTab ? "ВКЛАДКА" : accessMode ? "РОЛІ · ЗАПРОШЕННЯ · КОРИСТУВАЧІ" : mode === "edt" ? "КОНФІГУРАЦІЯ 1С" : mode === "itsm" ? "СТАТУСИ SKI · ТІКЕТИ GLPI" : devMode ? "ІНТЕРФЕЙС РОЗРОБНИКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : mode === "architecture" ? "ВИМОГИ · ФУНКЦІЇ · ПРОЦЕСИ" : "ПРОЦЕС BPMN 2.0"}</small>
           <b>
-            {activeTab ? activeTab.title : accessMode ? "Доступ" : mode === "edt" ? "EDT" : devMode ? "Розробка" : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "api" ? "API-тести" : mode === "contours" ? "Контури" : mode === "pipelines" ? "Пайплайни CI/CD" : mode === "process"
+            {activeTab ? activeTab.title : accessMode ? "Доступ" : mode === "edt" ? "EDT" : mode === "itsm" ? "ITSM" : devMode ? "Розробка" : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "api" ? "API-тести" : mode === "contours" ? "Контури" : mode === "pipelines" ? "Пайплайни CI/CD" : mode === "process"
               ? workflow?.version?.name || "Процес"
               : "Архітектура"}
           </b>
@@ -638,6 +638,13 @@ export default function App() {
           >
             EDT
           </button>}
+          {shows("itsm") && <button
+            className={mode === "itsm" ? "active" : ""}
+            title="ITSM (GLPI): прийом статусів SKI, показники, відкриті тікети"
+            onClick={() => go("itsm")}
+          >
+            ITSM
+          </button>}
         </div>
         {/* 1.62.1: an empty status and version («— v—») are not shown */}
         <div className="version" hidden={testing || devMode || mode !== "process" || !workflow?.version?.version}>
@@ -683,6 +690,7 @@ export default function App() {
         {mode === "dev" ? <ErrorBoundary key="dev"><DevSection onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
         : mode === "access" ? <ErrorBoundary key="access"><AccessView onError={setError} /></ErrorBoundary>
         : mode === "edt" ? <ErrorBoundary key="edt"><PluginPage pluginId="edt" viewId="workbench" onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
+        : mode === "itsm" ? <ErrorBoundary key="itsm"><PluginPage pluginId="itsm" viewId="itsm" onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
         : mode === "api" ? <ErrorBoundary key="api"><ApiTestsView environment={environmentId} onOpenTest={openTestTab} onError={setError} /></ErrorBoundary>
         : mode === "pipelines" ? <ErrorBoundary key="pipelines"><PipelinesView onError={setError} /></ErrorBoundary>
         : mode === "contours" ? <ErrorBoundary key="contours"><EnvironmentsView environment={environmentId}

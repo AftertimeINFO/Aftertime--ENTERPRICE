@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aftertime-platform"
-version = "1.104.2"
+version = "1.106.2"
 description = "Physical world model, simulation and planning API"
 requires-python = ">=3.13"
 dependencies = [
   "alembic==1.16.5",
-  "cryptography==44.0.2",
-  "fastapi==0.116.1",
+  "cryptography==51.0.0",
+  "fastapi==0.165.1",
   "httpx==0.28.1",
   "psycopg[binary]==3.2.10",
   "pydantic-settings==2.10.1",
@@ -22,7 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "pytest==8.4.2",
+  "pytest==9.2.0",
   "pytest-cov==6.2.1",
   "ruff==0.12.11",
 ]

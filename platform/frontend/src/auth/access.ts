@@ -20,7 +20,7 @@ export type AuthStatus = {
 /** The section of the menu that a mode of the page belongs to (the process of BPMN goes with the tests). */
 export const MODE_SECTION: Record<string, string> = {
   architecture: "architecture", process: "tests", tests: "tests", results: "results", prep: "prep", api: "api",
-  contours: "contours", pipelines: "pipelines", dev: "dev", edt: "edt", access: "system",
+  contours: "contours", pipelines: "pipelines", dev: "dev", edt: "edt", itsm: "itsm", access: "system",
 };
 
 let shared: Promise<AuthStatus | null> | null = null;

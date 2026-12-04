@@ -655,6 +655,9 @@ class LabAgent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 1.106.0: "vm" - the agent of a machine under test, "runner" - the runner of the AI agents; a token of one kind is
+    # not accepted on the addresses of the other (the runner gets the keys of the connections)
+    kind: Mapped[str | None] = mapped_column(String(20), nullable=True)
 
 
 class LabStandFileVersion(Base):
@@ -1097,6 +1100,10 @@ class LabSecret(Base):
     value: Mapped[str] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    # 1.106.0: the area of a free-named secret ("contour:<id>" | "system"; empty - from its name or its users) and the
+    # protection: a protected secret is changed and removed only by an administrator of the stand (auth.secret_policy)
+    area: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    protected: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class LabApiTemplate(Base):

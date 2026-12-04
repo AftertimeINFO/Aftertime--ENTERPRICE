@@ -24,7 +24,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app import secret_store
-from app.auth import permissions
+from app.auth import permissions, secret_policy
 from app.db import get_db
 from app.models import LabEnvironment, LabSecret
 from app.services import audit
@@ -106,7 +106,8 @@ def _view(db: Session, request: Request, row: LabEnvironment, environment_id: st
     secret = db.get(LabSecret, name)
     return {"id": entry.get("id"), "credential": name, "own": own, "set": secret is not None,
             "updated_at": secret.updated_at if secret else None, "store": secret_store.backend().title,
-            "can_set": _allowed(request, row, "admin"), "can_reveal": _allowed(request, row, "secrets.reveal")}
+            "can_set": _allowed(request, row, "admin") and secret_policy.can(request, db, name, "change"),
+            "can_reveal": _allowed(request, row, "secrets.reveal") and secret_policy.can(request, db, name, "reveal")}
 
 
 def _record(db: Session, request: Request, action: str, environment_id: str, element_id: str, item_id: str, name: str, **extra: Any) -> None:
@@ -131,6 +132,7 @@ def issued_set(environment_id: str, element_id: str, item_id: str, body: dict[st
     if not value:
         raise HTTPException(400, "Порожнє значення: щоб прибрати, натисніть «🗑»")
     name, _ = secret_name(environment_id, element_id, entry)
+    secret_policy.check(request, db, name, "change")   # 1.106.0
     secret_store.put(db, name, value, None if secret_store.exists(db, name) else
                      f"Видано нами: {item.get('name') or element_id} · {entry.get('title') or item_id} ({environment_id})")
     _record(db, request, "secret.set", environment_id, element_id, item_id, name, generated=generated)
@@ -144,6 +146,7 @@ def issued_delete(environment_id: str, element_id: str, item_id: str, request: R
     if not _allowed(request, row, "admin"):
         raise HTTPException(403, "Видані доступи прибирає адміністратор (право «admin»)")
     name, own = secret_name(environment_id, element_id, entry)
+    secret_policy.check(request, db, name, "change")   # 1.106.0
     if not own:
         raise HTTPException(409, f"Спільний секрет {name} прибирається там, де його задано")
     if secret_store.delete(db, name):
@@ -159,6 +162,7 @@ def issued_reveal(environment_id: str, element_id: str, item_id: str, request: R
     if not _allowed(request, row, "secrets.reveal"):
         raise HTTPException(403, "Немає права «secrets.reveal» (перегляд значень секретів)")
     name, _ = secret_name(environment_id, element_id, entry)
+    secret_policy.check(request, db, name, "reveal")   # 1.106.0
     value = secret_store.get(db, name)
     if value is None:
         raise HTTPException(404, "Значення не задано")

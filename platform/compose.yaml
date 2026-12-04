@@ -45,8 +45,8 @@ services:
       AFTERTIME_PLUGINS_DIR: /plugins
       # 1.89.0: the same EDT workspace as the host sees it (plugin «EDT»: git status runs on the host through the bridge)
       AFTERTIME_EDT_WORKSPACE_HOST: ${AFTERTIME_EDT_WORKSPACE:-}
-      # 1.56.0: sign-in (app/auth): optional now; the rest (secrets, Google, Microsoft) comes from .env
-      AUTH_MODE: ${AUTH_MODE:-optional}
+      # 1.56.0: sign-in (app/auth); 1.106.0: required by default - «optional» lets anonymous callers do everything
+      AUTH_MODE: ${AUTH_MODE:-required}
       KEYCLOAK_URL: http://keycloak:8080/auth
       AFTERTIME_PUBLIC_URL: ${AFTERTIME_PUBLIC_URL:-http://localhost:8083}
     volumes:
@@ -78,8 +78,11 @@ services:
       interval: 10s
       timeout: 3s
       retries: 20
+    # 1.106.0: the API directly (without nginx: no security headers, no limits) only on this computer by default; the
+    # bridge, the runner and CI use it here. An agent on a VM of the host needs it on the network of Hyper-V:
+    # AFTERTIME_API_BIND=0.0.0.0 in .env, together with a firewall rule for that network only (docs/security.md).
     ports:
-      - "${AFTERTIME_API_PORT:-8000}:8000"
+      - "${AFTERTIME_API_BIND:-127.0.0.1}:${AFTERTIME_API_PORT:-8000}:8000"
     restart: unless-stopped
 
   worker:
@@ -205,6 +208,9 @@ services:
         plugins: ${AFTERTIME_PLUGINS_DIR:-./plugins.example}
       args:
         VITE_API_URL: ${VITE_API_URL:-/api/v1}
+    environment:
+      # 1.106.2: further sources of pictures for the CSP of the interface (e.g. the Bitrix24 portal of the avatars of people)
+      AFTERTIME_CSP_IMG: ${AFTERTIME_CSP_IMG:-}
     depends_on:
       api:
         condition: service_healthy

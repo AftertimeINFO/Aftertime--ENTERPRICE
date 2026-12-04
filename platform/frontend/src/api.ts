@@ -220,6 +220,9 @@ export const api = {
   saveSystemTypes: (body: Row) => request<Row>("/lab/c4/system-types", json("PUT", body)),
   saveSecret: (name: string, value: string, description?: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("PUT", { value, description })),
   deleteSecret: (name: string) => request<Row>(`/lab/secrets/${encodeURIComponent(name)}`, json("DELETE")),
+  // 1.106.0: the area of a secret (contour:<id> | system | "" - automatic) and its protection; an administrator of the stand
+  secretPolicy: (name: string, body: { area?: string; protected?: boolean }) =>
+    request<Row>(`/lab/secrets/${encodeURIComponent(name)}/policy`, json("PUT", body)),
   secretStore: () => request<Row>("/lab/secret-store"),   // 1.67.0: provider of the values and its state
   apiTemplates: () => request<Row[]>("/lab/api-templates"),
   apiTemplate: (id: string) => request<Row>(`/lab/api-templates/${encodeURIComponent(id)}`),

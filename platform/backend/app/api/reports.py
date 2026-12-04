@@ -82,7 +82,18 @@ def attachment(source: str, db: Session = Depends(get_db)) -> FileResponse:
     path = reports_dir() / source
     if not row or not row.stored or not path.exists():
         raise HTTPException(404, "attachment not found")
-    return FileResponse(path, media_type=row.content_type)
+    # 1.106.0: an attachment comes from an imported test result - only pictures, video, plain text and JSON are shown in
+    # the browser; anything else (HTML, SVG, scripts) is downloaded, and nothing runs on the site of Aftertime
+    kind = (row.content_type or "").split(";")[0].strip().lower()
+    inline = kind in INLINE_TYPES
+    headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"}
+    if not inline:
+        headers["Content-Disposition"] = f'attachment; filename="{path.name}"'
+    return FileResponse(path, media_type=kind if inline else "application/octet-stream", headers=headers)
+
+
+INLINE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4", "video/webm", "text/plain", "application/json",
+                "text/csv", "application/zip"}
 
 
 @router.get("/launches")

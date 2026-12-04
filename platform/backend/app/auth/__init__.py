@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -40,6 +41,9 @@ from app.services import audit
 LOGIN_COOKIE = "aftertime_login"
 PREVIEW_COOKIE = "aftertime_preview"     # 1.101.0: an administrator sees Aftertime with the roles of an invitation
 PREVIEW_HOURS = 1
+# 1.104.3: what the test connection may do although it is not a read: check whether the nodes answer and open the screen
+# of a node - the module forces «view only» (no keyboard and mouse) for a test connection
+PREVIEW_ACTIONS = re.compile(r"^/api/v1/lab/environments/[^/]+/modules/remote/(check|connect)/?$")
 _SIGNING = (os.environ.get("AUTH_SESSION_SECRET") or secrets.token_hex(32)).encode()
 
 
@@ -74,8 +78,11 @@ class Identity:
 
 
 def client_address(request: Request) -> str:
+    """The address of the caller: the last entry of X-Forwarded-For (added by nginx, 1.106.0 - the first entries come from
+    the client and could be forged), else the peer of the connection."""
     forwarded = request.headers.get("x-forwarded-for", "")
-    return (forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else ""))[:80]
+    hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+    return (hops[-1] if hops else (request.client.host if request.client else ""))[:80]
 
 
 def _agent(db: Session, token: str) -> Identity | None:
@@ -341,6 +348,35 @@ def _resolve(request: Request, config: oidc.AuthSettings) -> Identity | None:
         return identify(request, db, config)
 
 
+SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def cross_site(request: Request, config: oidc.AuthSettings) -> str:
+    """1.106.0: CSRF - a changing request that a browser sends from another site (another host, port or scheme) is
+    refused, whatever cookie it carries. Modern browsers say it in ``Sec-Fetch-Site``; older ones - by ``Origin``, which
+    must be the host of the request itself, the public address or an allowed origin of CORS. Callers without a browser
+    (bridge, CI, agents) send neither header and are checked by their tokens."""
+    if request.method.upper() in SAFE_METHODS:
+        return ""
+    site = request.headers.get("sec-fetch-site", "").lower()
+    if site in ("cross-site", "same-site"):
+        return "Запит з іншого сайту відхилено (захист від CSRF)"
+    origin = request.headers.get("origin", "")
+    if not site and origin and origin != "null":
+        from urllib.parse import urlsplit  # noqa: PLC0415
+
+        from app.config import settings as app_settings  # noqa: PLC0415
+
+        wanted = urlsplit(origin).netloc.lower()
+        own = {request.headers.get("host", "").lower(), urlsplit(config.public_url).netloc.lower()}
+        own |= {urlsplit(item).netloc.lower() for item in getattr(app_settings, "cors_origins", []) or []}
+        if wanted not in own and wanted.split(":")[0] not in {item.split(":")[0] for item in own if item}:
+            return "Запит з іншого сайту відхилено (захист від CSRF)"
+    elif origin == "null":
+        return "Запит з іншого сайту відхилено (захист від CSRF)"
+    return ""
+
+
 def install(app: FastAPI) -> None:
     from app.auth import access  # noqa: PLC0415 - access imports this module
 
@@ -354,6 +390,9 @@ def install(app: FastAPI) -> None:
         request.state.actor = ""
         if config.mode == "off" or not request.url.path.startswith(permissions.API + "/"):
             return await call_next(request)
+        refused = cross_site(request, config)
+        if refused:
+            return JSONResponse({"detail": refused}, status_code=403)
         try:
             identity = await run_in_threadpool(_resolve, request, config)
         except oidc.TokenError as problem:
@@ -372,7 +411,7 @@ def install(app: FastAPI) -> None:
         if identity is not None and identity.kind in ("agent", "agent-session"):
             return await call_next(request)  # its own addresses only (identify); the endpoint checks the token again
         if identity is not None and identity.preview and request.method.upper() not in ("GET", "HEAD", "OPTIONS") \
-                and not request.url.path.startswith(permissions.API + "/auth/"):
+                and not request.url.path.startswith(permissions.API + "/auth/") and not PREVIEW_ACTIONS.match(request.url.path):
             return JSONResponse({"detail": "Тестове підключення за запрошенням: лише перегляд, зміни недоступні"}, status_code=403)
         if identity is not None and need and not permissions.allows(identity.roles, need):
             return JSONResponse({"detail": f"Немає доступу: потрібен рівень {permissions.describe(need)}; "

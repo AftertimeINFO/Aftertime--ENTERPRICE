@@ -25,7 +25,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app import secret_store
-from app.auth import permissions
+from app.auth import permissions, secret_policy
 from app.db import get_db
 from app.models import LabEnvironment, LabSecret
 from app.services import audit
@@ -147,6 +147,7 @@ def api_secret_set(environment_id: str, element_id: str, api_id: str, body: dict
     if not value:
         raise HTTPException(400, "Порожнє значення: щоб прибрати, натисніть «🗑»")
     name, _ = _secret_name(environment_id, element_id, api)
+    secret_policy.check(request, db, name, "change")   # 1.106.0
     secret_store.put(db, name, value, None if secret_store.exists(db, name) else f"{item.get('name') or element_id}: API {api_id} ({environment_id})")
     audit.record(db, "secret.set", environment=environment_id, object=element_id, actor=_actor(request), client=_client(request),
                  data={"api": api_id, "credential": name})
@@ -160,6 +161,7 @@ def api_secret_delete(environment_id: str, element_id: str, api_id: str, request
     if not _allowed(request, row, "admin"):
         raise HTTPException(403, "Ключі API прибирає адміністратор (право «admin»)")
     name, own = _secret_name(environment_id, element_id, api)
+    secret_policy.check(request, db, name, "change")   # 1.106.0
     if not own:
         raise HTTPException(409, f"Спільний секрет {name} прибирається там, де його задано («Контури → Секрети» чи параметр блока)")
     if secret_store.delete(db, name):
@@ -199,6 +201,21 @@ def _target(api: dict[str, Any], path: str, query: str) -> str:
     return url + (f"?{query}" if query else "")
 
 
+def _check_use(request: Request, db: Session, environment_id: str, element_id: str, api: dict[str, Any]) -> None:
+    """1.106.0: the key of a call must belong to this contour (a shared secret of the stand or of another contour cannot
+    be sent to the server of this block - otherwise a contour administrator could send any secret to any server) and the
+    caller must be allowed to use it."""
+    auth = api.get("auth") if isinstance(api.get("auth"), dict) else {}
+    if str(auth.get("type") or "none") == "none":
+        return
+    name, _ = _secret_name(environment_id, element_id, api)
+    area, protected = secret_policy.secret_area(db, name)
+    if area != f"contour:{environment_id}":
+        raise HTTPException(403, f"Ключ {name} належить іншій області ({area}): API блока контуру {environment_id} "
+                                 "може використовувати лише секрет цього контуру")
+    secret_policy.require(getattr(request.state, "identity", None), area, "use", protected, name)
+
+
 def _credential_headers(db: Session, environment_id: str, element_id: str, api: dict[str, Any]) -> dict[str, str]:
     auth = api.get("auth") if isinstance(api.get("auth"), dict) else {}
     kind = str(auth.get("type") or "none")
@@ -234,6 +251,7 @@ async def api_proxy(environment_id: str, element_id: str, api_id: str, path: str
     row, _, api = _api(db, environment_id, element_id, api_id)
     if not _allowed(request, row, "admin"):
         raise HTTPException(403, "Виклик методів API - право «admin» у контурі")
+    _check_use(request, db, environment_id, element_id, api)
     url = _target(api, path, request.url.query)
     body = await request.body()
     if len(body) > MAX_BODY:
@@ -424,11 +442,18 @@ def api_unpublish(environment_id: str, element_id: str, api_id: str, request: Re
 
 
 @router.get("/api-publications")
-def publications_list(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    """Every published API (for the list in the interface): where, when, by whom - the link only to those who may see it."""
+def publications_list(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Every published API (for the list in the interface): where, when, by whom - the link only to those who may see it.
+    1.106.0: the link (it opens the page without a sign-in) only for an administrator of the contour of the publication."""
     _, data = _publications(db)
-    return sorted(({key: value for key, value in item.items() if key != "spec"} | {"url": _public_url(token), "path": f"/swagger/?p={token}"}
-                   for token, item in data.items()), key=lambda item: str(item.get("published_at")), reverse=True)
+    rows: list[dict[str, Any]] = []
+    for token, item in data.items():
+        contour = db.get(LabEnvironment, str(item.get("environment") or ""))
+        view = {key: value for key, value in item.items() if key != "spec"}
+        if contour is not None and _allowed(request, contour, "admin"):
+            view |= {"url": _public_url(token), "path": f"/swagger/?p={token}"}
+        rows.append(view)
+    return sorted(rows, key=lambda item: str(item.get("published_at")), reverse=True)
 
 
 @public_router.get("/apis/{token}")

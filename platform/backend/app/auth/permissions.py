@@ -34,6 +34,7 @@ SECTIONS: dict[str, str] = {
     "prep": "Підготовка стенда",
     "dev": "Розробка (задачі, агенти ШІ, плагіни розробки)",
     "edt": "EDT (веб)",
+    "itsm": "ITSM (GLPI)",   # 1.105.0: module «ITSM» (external plugin itsm)
     "system": "Налаштування стенда й доступ (ролі, запрошення, пакети, плагіни, агенти)",
 }
 FLAGS: dict[str, str] = {
@@ -62,6 +63,7 @@ class Role:
     sections: dict[str, str] = field(default_factory=dict)
     flags: frozenset[str] = frozenset()
     system: bool = False
+    secrets: dict[str, list[str]] = field(default_factory=dict)   # 1.106.0: {"*" | contour: [actions]} (auth.secret_policy)
 
     def level(self, section: str) -> int:
         return RANK.get(self.sections.get(section, "none"), 0)
@@ -69,7 +71,7 @@ class Role:
     def view(self) -> dict[str, Any]:
         return {"id": self.id, "keycloak": ROLE_PREFIX + self.id, "title": self.title, "description": self.description,
                 "system": self.system, "sections": {key: self.sections.get(key, "none") for key in SECTIONS},
-                "flags": sorted(self.flags), "permissions": sorted(_legacy(self))}
+                "flags": sorted(self.flags), "permissions": sorted(_legacy(self)), "secrets": self.secrets}
 
 
 def _everywhere(level: str) -> dict[str, str]:
@@ -273,15 +275,19 @@ def required(method: str, path: str) -> str | None:
 
 
 def allowed_in_contour(model: dict[str, Any] | None, permission: str, roles: list[str]) -> bool:
-    """A permission in one contour: its ``permissions`` (the roles allowed) replace the roles' default for it.
+    """A permission in one contour: the roles' right, narrowed by the contour's ``permissions`` (the roles allowed).
     1.101.0: by default a flag needs the flag (and at least «view» of the contours), the rest - the level in «contours»."""
-    override = ((model or {}).get("permissions") or {}).get(permission)
-    if override:
-        return bool(set(roles) & set(override))
     level = RANK[section_levels(roles)["contours"]]
     if permission in FLAGS:
-        return permission in flags_of(roles) and level >= RANK["view"]
-    return level >= RANK[LEGACY_LEVEL.get(permission, "admin")]
+        granted = permission in flags_of(roles) and level >= RANK["view"]
+    else:
+        granted = level >= RANK[LEGACY_LEVEL.get(permission, "admin")]
+    # 1.106.0: the contour's list only narrows - a role must have the right itself and be on the list (before, the list
+    # replaced the right, so a contour model could grant a flag the role did not have)
+    override = ((model or {}).get("permissions") or {}).get(permission)
+    if override:
+        return granted and bool(set(roles) & set(override))
+    return granted
 
 
 def validate_model(model: dict[str, Any]) -> list[str]:
@@ -307,6 +313,7 @@ _TESTING = ("tests", "results", "prep", "api", "pipelines", "contours")
 SECTION_MAP: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("/plugins/architecture", ("architecture",), ("architecture",)),
     ("/plugins/edt", ("edt",), ("edt",)),
+    ("/plugins/itsm", ("itsm",), ("itsm",)),
     ("/plugins/vault", ("dev", "contours"), ("dev", "contours")),     # documentation of blocks is a part of the contours
     ("/plugins/agents", ("dev",), ("dev",)),
     ("/plugins/devportal", ("dev",), ("dev",)),
@@ -320,6 +327,7 @@ SECTION_MAP: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     ("/lab/secret-store", ("contours",), ("contours",)),
     ("/lab/secrets", ("contours",), ("contours",)),
     ("/lab/c4", ("contours",), ("contours",)),
+    ("/lab/api-publications", ("contours",), ("contours",)),
     ("/lab/api-runs", ("api",), ("api",)),
     ("/lab/api-templates", ("api",), ("api",)),
     ("/lab/pipelines", ("pipelines",), ("pipelines",)),

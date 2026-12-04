@@ -340,6 +340,11 @@ def test_invitation_preview_and_accept(client, rental_role, monkeypatch):
         status = client.get("/api/v1/auth/status").json()
         assert status["user"]["preview"]["invite"] == invite_id and status["sections"]["tests"] == "none"
         assert status["user"]["username"] == "admin-test"
+        # 1.104.3: in the test connection the remote module may check and connect (the module forces view only)
+        from app.auth import PREVIEW_ACTIONS
+        assert PREVIEW_ACTIONS.match("/api/v1/lab/environments/prod/modules/remote/connect")
+        assert PREVIEW_ACTIONS.match("/api/v1/lab/environments/prod/modules/remote/check")
+        assert not PREVIEW_ACTIONS.match("/api/v1/lab/environments/prod/modules/remote/nodes/pc/password")
         blocked = client.put("/api/v1/lab/secrets/X")
         assert blocked.status_code == 403 and "лише перегляд" in blocked.json()["detail"]
         assert client.get("/api/v1/lab/thing").status_code == 403

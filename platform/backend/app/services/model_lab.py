@@ -739,6 +739,8 @@ def _condition_matches(expression: str, instance: LabWorkflowInstance, state: di
         return True
     if expression.strip() in {"False", "false"}:
         return False
+    if "__" in expression or "lambda" in expression:
+        return False      # 1.106.0: no way out of the empty builtins (escapes go through dunder attributes)
     try:
         return bool(
             eval(

@@ -19,7 +19,7 @@ const MAIN_VIEWS = ["devportal/tasks", "devportal/stats", "vault/notes", "vault/
 const SETTINGS_ORDER = ["devportal/settings", "agents/sessions", "agents/setup", "agents/policy", "hooks/hooks", "mockups/forms", "mockups/test"];
 const SETTINGS = "settings";
 /** 1.99.0: views shown as sections of the top menu (App.tsx), so not in «Розробка». */
-const TOP_SECTIONS = ["edt/workbench"];
+const TOP_SECTIONS = ["edt/workbench", "itsm/itsm"];   // 1.105.0: «ITSM»
 
 function storedSettingsView(): string {
   try { return window.localStorage.getItem(SETTINGS_STORE) || ""; } catch { return ""; }

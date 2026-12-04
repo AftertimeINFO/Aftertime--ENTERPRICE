@@ -6,7 +6,11 @@ import "./auth.css";
 /** 1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): «Доступ» - roles by sections of the menu, one-time invitations with
  * the test connection, the people of Keycloak and their roles. Only an administrator of the stand opens it. */
 type Catalog = { sections: { id: string; title: string }[]; levels: { id: Level; title: string }[]; flags: { id: string; title: string }[] };
-type Role = { id: string; title: string; description: string; system: boolean; sections: Record<string, Level>; flags: string[] };
+type Role = { id: string; title: string; description: string; system: boolean; sections: Record<string, Level>; flags: string[];
+  secrets?: Record<string, string[]> };
+// 1.106.0: rights on the secrets of contours (auth/secret_policy.py)
+const SECRET_ACTIONS: { id: string; title: string }[] = [{ id: "view", title: "Бачити" }, { id: "use", title: "Використовувати" },
+  { id: "reveal", title: "Переглядати значення" }, { id: "change", title: "Змінювати" }];
 type Tab = "roles" | "invites" | "users";
 const TABS: { id: Tab; title: string }[] = [{ id: "roles", title: "Ролі й права" }, { id: "invites", title: "Запрошення" }, { id: "users", title: "Користувачі" }];
 const STATE_TITLES: Record<string, string> = { active: "Активне", used: "Використане", revoked: "Відкликане", expired: "Прострочене" };
@@ -50,17 +54,20 @@ function RolesTab({ catalog, roles, reload, onError }: { catalog: Catalog; roles
   const [draft, setDraft] = useState<Role | null>(null);
   const [creating, setCreating] = useState(false);
   const current = roles.find((role) => role.id === picked) || roles.find((role) => !role.system) || roles[0];
-  useEffect(() => { if (!creating) setDraft(current ? { ...current, sections: { ...current.sections }, flags: [...current.flags] } : null); }, [current, creating]);
+  useEffect(() => { if (!creating) setDraft(current ? { ...current, sections: { ...current.sections }, flags: [...current.flags], secrets: { ...(current.secrets || {}) } } : null); }, [current, creating]);
+  const [contours, setContours] = useState<string[]>([]);
+  useEffect(() => { request<Row[]>("/lab/environments").then((list) => setContours(list.map((item) => String(item.id)))).catch(() => setContours([])); }, []);
   const startNew = (from?: Role) => {
     setCreating(true);
     setDraft({ id: from ? `${from.id}-copy`.slice(0, 31) : "", title: from ? `${from.title} (копія)` : "", description: from?.description || "",
       system: false, sections: from ? { ...from.sections } : Object.fromEntries(catalog.sections.map((section) => [section.id, "none"])) as Record<string, Level>,
-      flags: from ? [...from.flags] : [] });
+      flags: from ? [...from.flags] : [], secrets: from ? { ...(from.secrets || {}) } : {} });
   };
   const save = async () => {
     if (!draft) return;
     try {
-      const body = { id: draft.id, title: draft.title, description: draft.description, sections: draft.sections, flags: draft.flags };
+      const body = { id: draft.id, title: draft.title, description: draft.description, sections: draft.sections, flags: draft.flags,
+        secrets: draft.secrets || {} };
       const saved = creating ? await request<Role>("/auth/admin/roles", json("POST", body)) : await request<Role>(`/auth/admin/roles/${draft.id}`, json("PUT", body));
       setCreating(false); setPicked(saved.id); reload();
     } catch (error) { onError(String(error)); }
@@ -97,6 +104,7 @@ function RolesTab({ catalog, roles, reload, onError }: { catalog: Catalog; roles
         {catalog.flags.map((flag) => <label key={flag.id}><input type="checkbox" checked={draft.flags.includes(flag.id)}
           onChange={(event) => setDraft({ ...draft, flags: event.target.checked ? [...draft.flags, flag.id] : draft.flags.filter((item) => item !== flag.id) })} />{flag.title}</label>)}
       </fieldset>
+      {draft && <SecretRules role={draft} contours={contours} readOnly={readOnly} onChange={(secrets) => setDraft({ ...draft, secrets })} />}
       <p className="muted">Рівні: «Перегляд» - читає; «Запуск» - ще й запускає тести й прогони; «Зміни» - змінює; «Адміністрування» - усе, зокрема секрети й налаштування розділу. Розділ з «Немає» людина не бачить у меню, API відповідає 403.</p>
       <div className="access-actions">
         {!readOnly && <button className="primary" onClick={save}>{creating ? "Створити роль" : "Зберегти"}</button>}
@@ -106,6 +114,31 @@ function RolesTab({ catalog, roles, reload, onError }: { catalog: Catalog; roles
       </div>
     </section>}
   </div>;
+}
+
+function SecretRules({ role, contours, readOnly, onChange }: { role: Role; contours: string[]; readOnly: boolean;
+  onChange: (value: Record<string, string[]>) => void }) {
+  const rules = role.secrets || {};
+  const keys = ["*", ...contours];
+  const toggle = (key: string, action: string, on: boolean) => {
+    const current = new Set(rules[key] || []);
+    if (on) { current.add(action); if (action !== "view") current.add("view"); } else { current.delete(action); if (action === "view") current.clear(); }
+    const next = { ...rules, [key]: SECRET_ACTIONS.map((item) => item.id).filter((id) => current.has(id)) };
+    onChange(next);
+  };
+  const reset = (key: string) => { const next = { ...rules }; delete next[key]; onChange(next); };
+  return <fieldset className="access-flags" disabled={readOnly}><legend>Секрети контурів</legend>
+    <p className="muted">Без рядка діє типове правило: бачити й використовувати - з рівня «Перегляд» у «Контурах», змінювати - з «Адміністрування», переглядати значення - з окремого права. Рядок контуру важливіший за «Усі контури». Секрети налаштувань стенда (плагіни, агенти) - лише адміністратору стенда; 🔒 захищені змінює лише він.</p>
+    <table className="access-matrix">
+      <thead><tr><th>Контур</th>{SECRET_ACTIONS.map((action) => <th key={action.id}>{action.title}</th>)}<th /></tr></thead>
+      <tbody>{keys.map((key) => <tr key={key}>
+        <th scope="row">{key === "*" ? "Усі контури" : key}{!(key in rules) && <small>типово</small>}</th>
+        {SECRET_ACTIONS.map((action) => <td key={action.id}><input type="checkbox" aria-label={`${key === "*" ? "Усі контури" : key}: ${action.title}`}
+          checked={(rules[key] || []).includes(action.id)} onChange={(event) => toggle(key, action.id, event.target.checked)} /></td>)}
+        <td>{key in rules && !readOnly && <button className="link" onClick={() => reset(key)}>типово</button>}</td>
+      </tr>)}</tbody>
+    </table>
+  </fieldset>;
 }
 
 /* ---------------------------------------------------------------- invitations */

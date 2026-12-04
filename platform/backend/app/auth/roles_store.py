@@ -29,6 +29,7 @@ class AuthRole(Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     sections: Mapped[dict] = mapped_column(JSONB, default=dict)
     flags: Mapped[list] = mapped_column(JSONB, default=list)
+    secrets: Mapped[dict] = mapped_column(JSONB, default=dict)      # 1.106.0: rights on the secrets of contours
     updated_by: Mapped[str] = mapped_column(String(160), default="", server_default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -51,7 +52,8 @@ class AuthInvite(Base):
 def to_role(row: AuthRole) -> permissions.Role:
     sections = {key: value for key, value in (row.sections or {}).items() if key in permissions.SECTIONS and value in permissions.LEVELS}
     return permissions.Role(row.id, row.title, row.description or "", sections,
-                            frozenset(flag for flag in (row.flags or []) if flag in permissions.FLAGS))
+                            frozenset(flag for flag in (row.flags or []) if flag in permissions.FLAGS),
+                            secrets=dict(row.secrets or {}))
 
 
 def load() -> dict[str, permissions.Role]:
@@ -87,10 +89,14 @@ def validate(body: dict[str, Any], *, new: bool) -> tuple[dict[str, Any], list[s
     if not isinstance(flags, list) or any(flag not in permissions.FLAGS for flag in flags):
         problems.append(f"flags: список з {', '.join(permissions.FLAGS)}")
         flags = []
+    from app.auth import secret_policy  # noqa: PLC0415 - the policy imports permissions
+
+    secrets, secret_problems = secret_policy.validate_rules(body.get("secrets"))
+    problems += secret_problems
     if not sections and not problems:
         problems.append("Роль без жодного розділу нічого не дає: оберіть хоча б один розділ")
     return {"id": role_id, "title": title[:120], "description": str(body.get("description") or "").strip(),
-            "sections": sections, "flags": sorted(set(flags))}, problems
+            "sections": sections, "flags": sorted(set(flags)), "secrets": secrets}, problems
 
 
 def _hash(token: str) -> str:

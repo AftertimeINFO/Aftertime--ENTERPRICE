@@ -26,6 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import secret_store
+from app.auth import secret_policy
 from app.auth.permissions import allowed_in_contour
 from app.db import get_db
 from app.models import LabEnvironment, LabSecret
@@ -116,7 +117,17 @@ def router(module: Module) -> APIRouter:
         # 1.68.0: without credential in the model - the node's own password set from its panel (remote.<contour>.<node>.<type>)
         access = {**node["access"][index], "credential": g.credential_of(row.id, node["id"], node["access"][index])}
         read_only = not (bool(body.get("control")) and bool(config.get("allow_control")) and can(request, row, "remote.control"))
+        # 1.104.3: the test connection of an administrator (roles of an invitation) only looks at the screen
+        preview = getattr(getattr(request.state, "identity", None), "preview", None)
+        if preview:
+            read_only = True
         names = {access.get("credential"), access.get("user_secret")} - {None, ""}
+        for name in names:                                # 1.106.0: only secrets of this contour, and the right to use them
+            area, protected = secret_policy.secret_area(db, name)
+            if area != f"contour:{row.id}":
+                raise HTTPException(403, f"Секрет {name} належить іншій області ({area}): вузол контуру {row.id} "
+                                         "може використовувати лише секрет цього контуру")
+            secret_policy.require(getattr(request.state, "identity", None), area, "use", protected, name)
         secrets = secret_store.get_many(db, names)       # 1.67.0: from the secret store (OpenBao or the database)
         title = f"{node.get('name') or node['id']} · {access['type'].upper()}{' · перегляд' if read_only else ''}"
         session_id = uuid.uuid4().hex[:12]
@@ -137,6 +148,7 @@ def router(module: Module) -> APIRouter:
         audit.record(db, "remote.connect", environment=row.id, object=node["id"], client=address,
                      actor=getattr(request.state, "actor", "") or "",
                      data={"name": node.get("name"), "ip": parameters["hostname"], "type": access["type"], "read_only": read_only,
+                           **({"preview_invite": preview.get("invite")} if preview else {}),
                            "credential": "password" in parameters, "session": session_id})
         db.commit()
         return {"url": g.client_url(public_path(), name, token), "title": title, "read_only": read_only,
@@ -186,6 +198,7 @@ def router(module: Module) -> APIRouter:
         if not value:
             raise HTTPException(400, "Порожній пароль: щоб прибрати, натисніть «прибрати»")
         name = g.credential_of(row.id, node["id"], access)
+        secret_policy.check(request, db, name, "change")   # 1.106.0: area and protection of the secret
         description = None if secret_store.exists(db, name) else f"Віддалений доступ {access['type'].upper()}: {node.get('name') or node['id']} ({row.id})"
         secret_store.put(db, name, value, description)
         audit.record(db, "remote.password", environment=row.id, object=node["id"], client=address,
@@ -202,6 +215,7 @@ def router(module: Module) -> APIRouter:
         node, access = access_of(row, node_id, index)
         if not access.get("credential"):           # a shared secret of the model is removed only in «Контури → Секрети»
             name = g.own_credential(row.id, node["id"], access["type"])
+            secret_policy.check(request, db, name, "change")   # 1.106.0
             if secret_store.delete(db, name):
                 audit.record(db, "remote.password", environment=row.id, object=node["id"], client=address,
                              actor=getattr(request.state, "actor", "") or "", data={"type": access["type"], "credential": name, "set": False})

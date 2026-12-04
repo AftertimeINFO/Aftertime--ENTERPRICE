@@ -8,7 +8,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
@@ -18,6 +18,29 @@ from app import secret_store
 from app.services import gitlab, pipelines
 
 router = APIRouter(prefix="/api/v1/lab", tags=["pipelines"])
+
+
+# 1.106.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): the definition of the pipeline (.gitlab-ci.yml: its scripts run on
+# the host through the bridge, its GitLab address gets the GitLab tokens) and the jobs given to the bridge - only the
+# bridge itself (service account aftertime-bridge) or an administrator of the stand; a person of the section
+# «Пайплайни» starts and watches runs, but does not write what the host runs.
+BRIDGE_CLIENTS = {"aftertime-bridge"}
+
+
+def bridge_only(request: Request) -> None:
+    from app.auth import permissions as _permissions  # noqa: PLC0415 - auth imports the API
+
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return                                       # no sign-in (AUTH_MODE off/optional): as before
+    if getattr(identity, "kind", "") == "service" and identity.username in BRIDGE_CLIENTS:
+        return
+    if getattr(identity, "kind", "") == "user" and not getattr(identity, "preview", None) and _permissions.is_stand_admin(identity.roles):
+        return
+    raise HTTPException(403, "Визначення пайплайна й завдання для хоста - лише міст (aftertime-bridge) або адміністратор стенда")
+
+
+BRIDGE = [Depends(bridge_only)]
 
 LOG_LIMIT = 2_000_000
 CHECK_SECONDS = int(os.environ.get("GITLAB_CHECK_SECONDS", "60"))
@@ -57,7 +80,7 @@ def _gitlab_state(db: Session) -> dict[str, Any]:
 # ---------------------------------------------------------------- definition
 
 
-@router.put("/pipelines/definition")
+@router.put("/pipelines/definition", dependencies=BRIDGE)
 def receive_definition(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
     """The bridge sends the .gitlab-ci.yml it reads; a new text becomes a new version, the same one changes nothing."""
     source = str(body.get("source") or "")
@@ -259,7 +282,7 @@ def cancel_run(run_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
 # ---------------------------------------------------------------- the bridge runs the jobs
 
 
-@router.post("/pipelines/agent/claim")
+@router.post("/pipelines/agent/claim", dependencies=BRIDGE)
 def claim_job(db: Session = Depends(get_db)) -> dict[str, Any] | None:
     """The next job the bridge should run, with everything it needs (script, variables, timeout)."""
     for run in db.scalars(select(LabPipelineRun).where(LabPipelineRun.source == "local", LabPipelineRun.status == "running")
@@ -283,7 +306,7 @@ def claim_job(db: Session = Depends(get_db)) -> dict[str, Any] | None:
     return None
 
 
-@router.post("/pipelines/agent/jobs/{job_id}/log")
+@router.post("/pipelines/agent/jobs/{job_id}/log", dependencies=BRIDGE)
 def job_log(job_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
     """Output of a running job; with ``exit_code`` the job ends. The answer says whether it was canceled meanwhile."""
     row = db.get(LabPipelineJob, job_id)

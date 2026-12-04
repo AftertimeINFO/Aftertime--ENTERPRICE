@@ -70,6 +70,19 @@ def _second_factor(admin: _Admin) -> None:
         admin.call("PUT", f"/authentication/flows/{alias}/executions", {**otp[0], "requirement": "REQUIRED"})
 
 
+BRUTE_FORCE = {"bruteForceProtected": True, "permanentLockout": False, "failureFactor": 10, "waitIncrementSeconds": 60,
+               "maxFailureWaitSeconds": 900, "maxDeltaTimeSeconds": 43200, "minimumQuickLoginWaitSeconds": 60,
+               "quickLoginCheckMilliSeconds": 1000}
+
+
+def _brute_force(admin: _Admin) -> None:
+    """1.106.0: guessing passwords and codes of the authenticator - after 10 failures the account waits (1 min, growing
+    to 15 min), per account and whatever address the guesses come from (behind Docker every address looks the same)."""
+    realm = admin.call("GET", "")
+    if any(realm.get(key) != value for key, value in BRUTE_FORCE.items()):
+        admin.call("PUT", "", {"realm": realm["realm"], **BRUTE_FORCE})
+
+
 def _default_viewer(admin: _Admin, realm: str) -> None:
     """1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): no Aftertime role by default any more - an invited person with a
     narrow role would otherwise see everything. Once, before the default is taken away, every person whose only
@@ -236,6 +249,7 @@ def ensure(config: oidc.AuthSettings | None = None) -> dict[str, Any]:
     admin = _Admin(config, secret)
     _second_factor(admin)
     sync_roles(admin)          # 1.101.0: the roles made in «Доступ»
+    _brute_force(admin)        # 1.106.0
     try:
         _default_viewer(admin, config.realm)
     except RuntimeError as error:  # no rights on the users yet (manage-users): the rest of the sign-in still works

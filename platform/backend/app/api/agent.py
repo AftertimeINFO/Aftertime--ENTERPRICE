@@ -34,6 +34,22 @@ def _hash(token: str) -> str:
 
 
 def require_agent(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> LabAgent:
+    """The agent of a machine under test (1.106.0: not the runner of the AI agents)."""
+    agent = agent_by_token(authorization, db)
+    if agent.kind == "runner":
+        raise HTTPException(403, "Токен ранера агентів ШІ не діє для адрес агента машини")
+    return agent
+
+
+def require_runner(authorization: str | None = Header(default=None), db: Session = Depends(get_db)) -> LabAgent:
+    """1.106.0: the runner of the AI agents (its claim gives the keys of the connections) - not the agent of a VM."""
+    agent = agent_by_token(authorization, db)
+    if agent.kind == "vm":
+        raise HTTPException(403, "Токен агента машини не діє для адрес ранера агентів ШІ")
+    return agent
+
+
+def agent_by_token(authorization: str | None, db: Session) -> LabAgent:
     token = (authorization or "").removeprefix("Bearer ").strip()
     if not token:
         raise HTTPException(401, "Потрібен токен агента (Authorization: Bearer ...)")
@@ -66,7 +82,7 @@ def create_agent(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[st
     if db.scalar(select(LabAgent).where(LabAgent.name == name)):
         raise HTTPException(409, "Агент з такою назвою вже є")
     token = secrets.token_urlsafe(32)
-    agent = LabAgent(name=name, token_hash=_hash(token), machine=str(body.get("machine") or "")[:200] or None)
+    agent = LabAgent(name=name, token_hash=_hash(token), machine=str(body.get("machine") or "")[:200] or None, kind="vm")
     db.add(agent)
     db.commit()
     db.refresh(agent)

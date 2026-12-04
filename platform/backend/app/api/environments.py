@@ -22,7 +22,7 @@ from app.models import (
     LabApiRun, LabApiTemplate, LabApiTemplateVersion, LabEnvironment, LabEnvironmentVersion, LabSecret, LabTest,
 )
 from app import modules, secret_store
-from app.auth import permissions
+from app.auth import permissions, secret_policy
 from app.services import api_runner, audit, c4, c4_types, lanstate
 from app.services.reports import import_launch
 
@@ -164,13 +164,27 @@ def _save_environment(db: Session, row: LabEnvironment | None, environment_id: s
     return row
 
 
+def _guard_permissions(request: Request, before: dict[str, Any] | None, body: dict[str, Any]) -> None:
+    """1.106.0: the ``permissions`` of a contour (who may do what in it) are changed only by an administrator of the
+    stand - otherwise an administrator of a contour could grant himself rights he does not have."""
+    model = body.get("model")
+    if not isinstance(model, dict):
+        return
+    identity = getattr(request.state, "identity", None)
+    if identity is None or (not getattr(identity, "preview", None) and permissions.is_stand_admin(identity.roles)):
+        return
+    if (model.get("permissions") or {}) != ((before or {}).get("permissions") or {}):
+        raise HTTPException(403, "Права в контурі (permissions) змінює лише адміністратор стенда")
+
+
 @router.post("/environments")
-def create_environment(body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+def create_environment(body: dict[str, Any], request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     environment_id = str(body.get("id") or "").strip().lower()
     if not api_runner.TEMPLATE_ID.match(environment_id):
         raise HTTPException(400, "id контуру: латиниця, цифри, . _ -")
     if db.get(LabEnvironment, environment_id):
         raise HTTPException(409, "Контур з таким id уже є")
+    _guard_permissions(request, None, body)
     row = _save_environment(db, None, environment_id, body, str(body.get("note") or "створено"))
     db.commit()
     _saved(db, environment_id)
@@ -178,10 +192,11 @@ def create_environment(body: dict[str, Any], db: Session = Depends(get_db)) -> d
 
 
 @router.put("/environments/{environment_id}")
-def save_environment(environment_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_environment(environment_id: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     row = db.get(LabEnvironment, environment_id)
     if not row:
         raise HTTPException(404, "Контур не знайдено")
+    _guard_permissions(request, row.model, body)
     _save_environment(db, row, environment_id, body, str(body.get("note") or ""))
     db.commit()
     _saved(db, environment_id)
@@ -332,8 +347,9 @@ def import_config(body: dict[str, Any] | None = None, db: Session = Depends(get_
 
 
 @router.get("/secrets")
-def list_secrets(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
-    """Names of the secrets and whether each is set: the values never leave Aftertime."""
+def list_secrets(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """Names of the secrets and whether each is set: the values never leave Aftertime.
+    1.106.0: only the secrets the caller may see (auth.secret_policy), each with its area, protection and the caller's rights."""
     used: dict[str, list[str]] = {}
     own: dict[str, list[str]] = {}
     types = {item["key"]: item for item in _system_types(db)[0]}
@@ -400,28 +416,68 @@ def list_secrets(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
         if name in rows:
             used.setdefault(name, []).extend(places)
     names = sorted(set(rows) | set(used))
-    return [{"name": name, "set": name in rows, "description": rows[name].description if name in rows else None,
-             "updated_at": rows[name].updated_at if name in rows else None, "used_by": used.get(name, [])} for name in names]
+    identity = getattr(request.state, "identity", None)
+    result = []
+    for name in names:
+        row = rows.get(name)
+        contours = {place.split(":", 1)[0].split(".", 1)[0] for place in used.get(name, [])}
+        area = secret_policy.area_of(name, (row.area or None) if row is not None else None, contours)
+        protected = bool(row.protected) if row is not None else False
+        if not secret_policy.allowed(identity, area, "view", protected):
+            continue
+        result.append({"name": name, "set": row is not None, "description": row.description if row is not None else None,
+                       "updated_at": row.updated_at if row is not None else None, "used_by": used.get(name, []),
+                       "area": area, "area_explicit": (row.area or None) if row is not None else None, "protected": protected,
+                       "can_change": secret_policy.allowed(identity, area, "change", protected),
+                       "can_policy": identity is None or (not getattr(identity, "preview", None) and permissions.is_stand_admin(identity.roles))})
+    return result
 
 
 @router.put("/secrets/{name}")
-def save_secret(name: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+def save_secret(name: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
     if not api_runner.TEMPLATE_ID.match(name.lower()) and not name.replace("_", "").isalnum():
         raise HTTPException(400, "Назва секрету: латиниця, цифри, _")
+    secret_policy.check(request, db, name, "change")           # 1.106.0: the area of the secret and its protection
     value = str(body.get("value") or "")
     if not value:
         raise HTTPException(400, "Порожнє значення: щоб прибрати секрет, видаліть його")
     # 1.67.0: the value goes to the secret store (provider of AFTERTIME_SECRET_STORE), the row keeps the catalogue
     secret_store.put(db, name, value, body.get("description") if "description" in body else None)
+    audit.record(db, "secret.set", object=name, actor=_actor(request), client=_client(request), data={"credential": name})
     db.commit()
     return {"name": name, "set": True}
 
 
 @router.delete("/secrets/{name}")
-def delete_secret(name: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def delete_secret(name: str, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    secret_policy.check(request, db, name, "change")
     if secret_store.delete(db, name):
+        audit.record(db, "secret.delete", object=name, actor=_actor(request), client=_client(request), data={"credential": name})
         db.commit()
     return {"name": name, "set": False}
+
+
+@router.put("/secrets/{name}/policy")
+def secret_policy_set(name: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """1.106.0: the area of a secret (``contour:<id>`` | ``system`` | empty - from its name and users) and its protection;
+    an administrator of the stand only. The secret must exist (set its value first)."""
+    identity = getattr(request.state, "identity", None)
+    if identity is not None and (getattr(identity, "preview", None) or not permissions.is_stand_admin(identity.roles)):
+        raise HTTPException(403, "Область і захист секрету задає адміністратор стенда")
+    row = db.get(LabSecret, name)
+    if row is None:
+        raise HTTPException(404, f"Секрету {name} немає: спершу задайте значення")
+    area = str(body.get("area") or "").strip() or None
+    if area and area != secret_policy.SYSTEM and not (area.startswith("contour:") and db.get(LabEnvironment, area[8:]) is not None):
+        raise HTTPException(422, "Область: system, contour:<код контуру> або порожньо (автоматично)")
+    before = {"area": row.area, "protected": row.protected}
+    row.area = area
+    if "protected" in body:
+        row.protected = bool(body.get("protected"))
+    audit.record(db, "secret.policy", object=name, actor=_actor(request), client=_client(request),
+                 data={"before": before, "after": {"area": row.area, "protected": row.protected}})
+    db.commit()
+    return {"name": name, "area": row.area, "protected": row.protected}
 
 
 # ---------------------------------------------------------------- 1.85.0: secrets of the parameters of an integration
@@ -453,11 +509,19 @@ def _allowed(request: Request, row: LabEnvironment, permission: str) -> bool:
 def _param_view(db: Session, request: Request, row: LabEnvironment, name: str, own: bool) -> dict[str, Any]:
     secret = db.get(LabSecret, name)
     return {"credential": name, "own": own, "set": secret is not None, "updated_at": secret.updated_at if secret else None,
-            "store": secret_store.backend().title, "can_set": _allowed(request, row, "admin"), "can_reveal": _allowed(request, row, "secrets.reveal")}
+            "store": secret_store.backend().title,
+            "can_set": _allowed(request, row, "admin") and secret_policy.can(request, db, name, "change"),
+            "can_reveal": _allowed(request, row, "secrets.reveal") and secret_policy.can(request, db, name, "reveal")}
 
 
 def _actor(request: Request) -> str:
     return getattr(request.state, "actor", "") or ""
+
+
+def _client(request: Request) -> str:
+    from app.auth import client_address  # noqa: PLC0415 - auth imports the API
+
+    return client_address(request)
 
 
 @router.get("/environments/{environment_id}/elements/{element_id}/secrets/{key}")
@@ -472,6 +536,7 @@ def param_secret_set(environment_id: str, element_id: str, key: str, body: dict[
     row, item, name, own = _param_secret(db, environment_id, element_id, key)
     if not _allowed(request, row, "admin"):
         raise HTTPException(403, "Секрети інтеграцій задає адміністратор (право «admin»)")
+    secret_policy.check(request, db, name, "change")
     value = str(body.get("value") or "")
     if not value:
         raise HTTPException(400, "Порожнє значення: щоб прибрати, натисніть «🗑»")
@@ -487,6 +552,7 @@ def param_secret_delete(environment_id: str, element_id: str, key: str, request:
     row, _, name, own = _param_secret(db, environment_id, element_id, key)
     if not _allowed(request, row, "admin"):
         raise HTTPException(403, "Секрети інтеграцій прибирає адміністратор (право «admin»)")
+    secret_policy.check(request, db, name, "change")
     if not own:
         raise HTTPException(409, f"Спільний секрет {name} прибирається в «Контури → Секрети»")
     if secret_store.delete(db, name):
@@ -502,6 +568,7 @@ def param_secret_reveal(environment_id: str, element_id: str, key: str, request:
     row, _, name, _ = _param_secret(db, environment_id, element_id, key)
     if not _allowed(request, row, "secrets.reveal"):
         raise HTTPException(403, "Немає права «secrets.reveal» (перегляд значень секретів)")
+    secret_policy.check(request, db, name, "reveal")
     value = secret_store.get(db, name)
     if value is None:
         raise HTTPException(404, "Значення не задано")

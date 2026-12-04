@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -29,9 +30,13 @@ from app.modules import install as install_modules
 from app.plugins import install as install_plugins
 from app.db import engine
 
+# 1.106.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): the documentation of the API (/docs, /redoc, /openapi.json) is not
+# published - it lists every address to an anonymous caller; AFTERTIME_API_DOCS=1 switches it on for development.
+_DOCS = os.environ.get("AFTERTIME_API_DOCS", "").strip() in ("1", "true", "yes")
 app = FastAPI(
+    docs_url="/docs" if _DOCS else None, redoc_url="/redoc" if _DOCS else None, openapi_url="/openapi.json" if _DOCS else None,
     title="Aftertime Platform API",
-    version="1.104.2",
+    version="1.106.2",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(

@@ -105,7 +105,7 @@ async def create_role(request: Request) -> dict[str, Any]:
             raise HTTPException(409, f"Роль «{value['id']}» уже є")
         db.add(AuthRole(**value, updated_by=_actor(identity)))
         audit.record(db, "auth.role.create", object=value["id"], actor=_actor(identity), client=client_address(request),
-                     data={"sections": value["sections"], "flags": value["flags"]})
+                     data={"sections": value["sections"], "flags": value["flags"], "secrets": value["secrets"]})
         db.commit()
     permissions.invalidate()
     role = permissions.all_roles()[value["id"]]
@@ -125,11 +125,12 @@ async def update_role(role_id: str, request: Request) -> dict[str, Any]:
         row = db.get(AuthRole, role_id)
         if row is None:
             raise HTTPException(404, "Ролі немає")
-        before = {"sections": row.sections, "flags": row.flags, "title": row.title}
+        before = {"sections": row.sections, "flags": row.flags, "title": row.title, "secrets": row.secrets}
         row.title, row.description, row.sections, row.flags = value["title"], value["description"], value["sections"], value["flags"]
+        row.secrets = value["secrets"]
         row.updated_by, row.updated_at = _actor(identity), datetime.now(UTC)
         audit.record(db, "auth.role.update", object=role_id, actor=_actor(identity), client=client_address(request),
-                     data={"before": before, "after": {k: value[k] for k in ("sections", "flags", "title")}})
+                     data={"before": before, "after": {k: value[k] for k in ("sections", "flags", "title", "secrets")}})
         db.commit()
     permissions.invalidate()
     role = permissions.all_roles()[role_id]

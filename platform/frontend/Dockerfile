@@ -20,6 +20,8 @@ RUN npm run build
 RUN mkdir -p dist/swagger && cp node_modules/swagger-ui-dist/swagger-ui-bundle.js node_modules/swagger-ui-dist/swagger-ui.css        node_modules/swagger-ui-dist/favicon-32x32.png dist/swagger/
 
 FROM nginx:1.29-alpine
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# 1.106.2: a template (environment at start: AFTERTIME_CSP_IMG - further sources of pictures for the CSP)
+ENV AFTERTIME_CSP_IMG=""
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

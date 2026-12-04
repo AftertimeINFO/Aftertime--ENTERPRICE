@@ -1,7 +1,7 @@
 {
   "name": "aftertime-frontend",
   "private": true,
-  "version": "1.104.2",
+  "version": "1.106.2",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -21,7 +21,7 @@
     "swagger-ui-dist": "5.36.0",
     "swagger-ui-react": "5.36.0",
     "typescript": "5.9.3",
-    "vite": "8.1.5"
+    "vite": "8.4.1"
   },
   "devDependencies": {
     "@types/js-yaml": "4.0.9",

@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import delete, func, inspect, or_, select
 from sqlalchemy.orm import Session
@@ -52,6 +52,34 @@ from app.services.qualification import (
 from app.services.run_queue import SimulationQueueUnavailable, enqueue_simulation
 
 router = APIRouter(prefix="/api/v1/lab")
+
+# 1.106.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): Python code of scripts, components and BPMN nodes, and the conditions
+# of transitions, run on the server (the API container). Saving or running such code is the right of an administrator
+# of the stand only; editing processes without code stays with the roles of the sections.
+_TRIVIAL_CONDITIONS = {"", "true", "false"}
+
+
+async def code_guard(request: Request) -> None:
+    from app.auth import permissions as _permissions  # noqa: PLC0415 - auth imports the API
+
+    identity = getattr(request.state, "identity", None)
+    if identity is None:
+        return                                                   # no sign-in (AUTH_MODE off/optional): as before
+    always = any(part in request.url.path for part in ("/scripts", "/debug", "/components/"))
+    body = {}
+    if not always:
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 - no JSON body: nothing of code in it
+            body = {}
+    code = always or bool(str((body or {}).get("python_code") or "").strip()) or bool(str((body or {}).get("code") or "").strip())         or str((body or {}).get("condition_code") or "").strip().lower() not in _TRIVIAL_CONDITIONS
+    if code and (getattr(identity, "preview", None) or getattr(identity, "kind", "") != "user" and getattr(identity, "kind", "") != "service"
+                 or not _permissions.is_stand_admin(identity.roles)):
+        raise HTTPException(403, "Код Python і умови переходів виконуються на сервері: зберігає й запускає їх лише адміністратор стенда")
+
+
+CODE = [Depends(code_guard)]
+
 
 
 def _workflow_rows(db: Session, version_id: str) -> tuple[list[LabWorkflowNode], list[LabWorkflowTransition]]:
@@ -1109,14 +1137,14 @@ def scripts(db: Session = Depends(get_db)) -> dict:
     return {"scripts": [row(x) for x in db.scalars(select(LabScript).order_by(LabScript.kind, LabScript.name))], "versions": [row(x) for x in db.scalars(select(LabScriptVersion).order_by(LabScriptVersion.script_id, LabScriptVersion.version))]}
 
 
-@router.post("/scripts")
+@router.post("/scripts", dependencies=CODE)
 def create_script(body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     script = LabScript(id=body.get("id") or f"script-{uuid.uuid4().hex[:12]}", name=body["name"], kind=body["kind"], description=body.get("description", "")); db.add(script); db.flush()
     version = LabScriptVersion(script_id=script.id, version=1, status="draft", code=body.get("code", ""), contract=body.get("contract", {})); db.add(version); db.commit(); db.refresh(version)
     return {"script": row(script), "version": row(version)}
 
 
-@router.post("/scripts/{script_id}/versions")
+@router.post("/scripts/{script_id}/versions", dependencies=CODE)
 def create_script_version(script_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     script = db.get(LabScript, script_id)
     if not script: raise HTTPException(404, "Script not found")
@@ -1124,7 +1152,7 @@ def create_script_version(script_id: str, body: dict[str, Any], db: Session = De
     version = LabScriptVersion(script_id=script_id, version=(source.version if source else 0) + 1, status="draft", code=body.get("code", source.code if source else ""), contract=body.get("contract", deepcopy(source.contract) if source else {})); db.add(version); db.commit(); db.refresh(version); return row(version)
 
 
-@router.patch("/scripts/versions/{version_id}")
+@router.patch("/scripts/versions/{version_id}", dependencies=CODE)
 def update_script(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     version = db.get(LabScriptVersion, version_id)
     if not version: raise HTTPException(404, "Script version not found")
@@ -1145,7 +1173,7 @@ def validate_script(version_id: str, db: Session = Depends(get_db)) -> dict:
     version.validation = result; db.commit(); return result
 
 
-@router.post("/scripts/versions/{version_id}/test")
+@router.post("/scripts/versions/{version_id}/test", dependencies=CODE)
 def test_script(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     version = db.get(LabScriptVersion, version_id)
     try:
@@ -1642,7 +1670,7 @@ def export_workflow(version_id: str, db: Session = Depends(get_db)) -> dict[str,
     }
 
 
-@router.post("/workflows/{version_id}/debug")
+@router.post("/workflows/{version_id}/debug", dependencies=CODE)
 def debug_workflow(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     node = db.get(LabWorkflowNode, body.get("node_id"))
     if not node or node.workflow_version_id != version_id: raise HTTPException(404, "Workflow node not found")
@@ -1650,14 +1678,14 @@ def debug_workflow(version_id: str, body: dict[str, Any], db: Session = Depends(
     return execute_script(node.python_code, body.get("action", "event"), {"time": body.get("time", datetime.now(UTC).isoformat()), "parameters": node.config, "state": body.get("state", {}), "inputs": body.get("inputs", {}), "snapshot": body.get("snapshot", {}), "seed": int(body.get("seed", 42))}, event=body.get("event", {}))
 
 
-@router.post("/workflows/{version_id}/nodes")
+@router.post("/workflows/{version_id}/nodes", dependencies=CODE)
 def add_workflow_node(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     version = db.get(LabWorkflowVersion, version_id)
     if not version or version.status != "draft": raise HTTPException(409, "Only draft workflows can be edited")
     node = LabWorkflowNode(workflow_version_id=version_id, node_key=body.get("node_key") or f"{body['block_type']}-{uuid.uuid4().hex[:8]}", block_type=body["block_type"], name=body.get("name", body["block_type"]), x=float(body.get("x", 0)), y=float(body.get("y", 0)), config=body.get("config", {}), python_code=body.get("python_code", "")); db.add(node); db.flush(); _refresh_workflow_xml(db, version); db.commit(); db.refresh(node); return row(node)
 
 
-@router.patch("/workflows/nodes/{node_id}")
+@router.patch("/workflows/nodes/{node_id}", dependencies=CODE)
 def update_workflow_node(node_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     node = db.get(LabWorkflowNode, node_id); version = db.get(LabWorkflowVersion, node.workflow_version_id) if node else None
     if not node: raise HTTPException(404, "Workflow node not found")
@@ -1678,7 +1706,7 @@ def delete_workflow_node(node_id: str, db: Session = Depends(get_db)) -> None:
     db.delete(node); db.flush(); _refresh_workflow_xml(db, version); db.commit()
 
 
-@router.post("/workflows/{version_id}/transitions")
+@router.post("/workflows/{version_id}/transitions", dependencies=CODE)
 def add_workflow_transition(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     version = db.get(LabWorkflowVersion, version_id)
     if not version or version.status != "draft": raise HTTPException(409, "Only draft workflows can be edited")
@@ -1882,7 +1910,7 @@ def pilot_qualification(db: Session = Depends(get_db)) -> dict:
     }
 
 
-@router.post("/versions/{version_id}/nodes")
+@router.post("/versions/{version_id}/nodes", dependencies=CODE)
 def add_node(version_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     version = editable_version(db, version_id)
     component = db.get(LabComponentType, body.get("component_type_id"))
@@ -1895,7 +1923,7 @@ def add_node(version_id: str, body: dict[str, Any], db: Session = Depends(get_db
     db.add(node); touch(version); db.commit(); db.refresh(node); return row(node)
 
 
-@router.patch("/nodes/{node_id}")
+@router.patch("/nodes/{node_id}", dependencies=CODE)
 def update_node(node_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     node = db.get(LabNode, node_id)
     if not node: raise HTTPException(404, "Node not found")
@@ -1990,7 +2018,7 @@ def clone(version_id: str, db: Session = Depends(get_db)) -> dict:
     project.active_draft_id = draft.id; db.commit(); db.refresh(draft); return row(draft)
 
 
-@router.post("/components/{component_id}/test")
+@router.post("/components/{component_id}/test", dependencies=CODE)
 def test_component(component_id: str, body: dict[str, Any], db: Session = Depends(get_db)) -> dict:
     component = db.get(LabComponentType, component_id)
     context = {"time": body.get("time", datetime.now(UTC).isoformat()), "parameters": body.get("parameters", {}), "state": body.get("state", component.initial_state), "inputs": body.get("inputs", {}), "seed": int(body.get("seed", 42))}

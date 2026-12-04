@@ -505,8 +505,14 @@ function Versions({ environment, onError }: { environment: Row; onError: (messag
   </div>;
 }
 
+function areaTitle(area?: string): string {
+  return !area || area === "system" ? "Налаштування стенда" : area.startsWith("contour:") ? `Контур ${area.slice(8)}` : area;
+}
+
 function SecretsPanel({ onError }: { onError: (message: string) => void }) {
   const [rows, setRows] = useState<Row[]>([]);
+  const [contours, setContours] = useState<string[]>([]);
+  useEffect(() => { api.environments().then((list) => setContours(list.map((item) => String(item.id)))).catch(() => setContours([])); }, []);
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState("");
   const [store, setStore] = useState<Row | null>(null);
@@ -525,12 +531,24 @@ function SecretsPanel({ onError }: { onError: (message: string) => void }) {
       {store.external && store.not_moved > 0 && <> · ще в базі Aftertime: {store.not_moved} (перенесення: <code>python -m app.secret_store migrate --to {store.provider}</code>)</>}
       {!store.external && store.outside > 0 && <span className="bad"> · {store.outside} значень у зовнішньому сховищі недоступні</span>}
     </div>}
-    <table className="env-table"><thead><tr><th>Секрет</th><th>Стан</th><th>Де використовується</th><th /></tr></thead>
+    <p className="muted">Видно лише секрети, які дозволяє ваша роль. Область: контур (його секрети) або «Налаштування стенда» (плагіни, агенти, спільні) - їх бачить і змінює лише адміністратор стенда. 🔒 Захищений секрет змінює лише адміністратор стенда.</p>
+    <table className="env-table"><thead><tr><th>Секрет</th><th>Область</th><th>Стан</th><th>Де використовується</th><th /></tr></thead>
       <tbody>{rows.map((row) => <tr key={row.name}>
-        <td><code>{row.name}</code></td>
+        <td><code>{row.name}</code>{row.protected && <span title="Захищений: змінює лише адміністратор стенда"> 🔒</span>}</td>
+        <td>{row.can_policy && row.set
+          ? <span className="secret-policy">
+              <select aria-label={`Область ${row.name}`} value={row.area_explicit || ""} onChange={(event) => api.secretPolicy(row.name, { area: event.target.value }).then(load).catch((error) => onError(String(error)))}>
+                <option value="">авто: {areaTitle(row.area)}</option>
+                <option value="system">Налаштування стенда</option>
+                {contours.map((id) => <option key={id} value={`contour:${id}`}>Контур {id}</option>)}
+              </select>
+              <label title="Захищений: змінює й прибирає лише адміністратор стенда"><input type="checkbox" checked={!!row.protected}
+                onChange={(event) => api.secretPolicy(row.name, { area: row.area_explicit || "", protected: event.target.checked }).then(load).catch((error) => onError(String(error)))} /> 🔒</label>
+            </span>
+          : areaTitle(row.area)}</td>
         <td>{row.set ? `задано ${row.updated_at ? new Date(row.updated_at).toLocaleString("uk-UA") : ""}` : <span className="bad">не задано</span>}</td>
         <td>{row.used_by.join(", ") || "—"}</td>
-        <td>{editing === row.name
+        <td>{!row.can_change ? <span className="muted">{row.protected ? "захищений" : "лише перегляд"}</span> : editing === row.name
           ? <span className="secret-edit"><input type="password" autoComplete="off" value={value} onChange={(event) => setValue(event.target.value)} aria-label={`Значення ${row.name}`} />
             <button className="primary" disabled={!value} onClick={() => save(row.name)}>Зберегти</button><button onClick={() => { setEditing(null); setValue(""); }}>Скасувати</button></span>
           : <><button onClick={() => { setEditing(row.name); setValue(""); }}>{row.set ? "Замінити" : "Задати"}</button>

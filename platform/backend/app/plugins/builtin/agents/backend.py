@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import secret_store
-from app.api.agent import require_agent
+from app.api.agent import require_runner as require_agent  # 1.106.0: only runner tokens here
 from app.db import get_db
 from app.models import CenterSnapshot, LabAgent, LabEnvironment, LabSecret
 from app.plugins import hooks
@@ -586,7 +586,7 @@ def router(ctx: Any) -> APIRouter:
         if db.scalar(select(LabAgent).where(LabAgent.name == name)):
             raise HTTPException(409, "Агент з такою назвою вже є: оберіть іншу назву або відкличте старий у «Тести → Агенти»")
         token = random_secrets.token_urlsafe(32)
-        db.add(LabAgent(name=name, token_hash=_hash(token), machine=_text(body.get("machine"), 200) or None))
+        db.add(LabAgent(name=name, token_hash=_hash(token), machine=_text(body.get("machine"), 200) or None, kind="runner"))
         db.commit()
         return {"name": name, "token": token}
 
