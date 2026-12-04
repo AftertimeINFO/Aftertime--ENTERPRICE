@@ -122,3 +122,8 @@
 .access-state.revoked, .access-state.expired { color: var(--muted, #80958d); }
 .ok-note { color: var(--signal, #b7f34a); }
 @media (max-width: 900px) { .access-split { grid-template-columns: 1fr; } }
+/* 1.104.2: the banner of the test connection is a row of its own in the grid of the page (between the top bar and the tabs);
+   without it the banner took the row of the tabs and the page went down below the screen */
+.app-shell.with-app-tabs:has(> .preview-banner) { grid-template-rows: 72px auto auto minmax(310px, 1fr) 422px; }
+.app-shell.with-app-tabs.reports-shell:has(> .preview-banner), .app-shell.with-app-tabs.on-tab-page:has(> .preview-banner) { grid-template-rows: 72px auto auto minmax(0, 1fr); }
+.app-shell > .preview-banner { grid-column: 1 / -1; }
