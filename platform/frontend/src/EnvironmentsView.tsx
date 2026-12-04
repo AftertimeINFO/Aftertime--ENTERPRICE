@@ -4,6 +4,8 @@ import { EmptyState } from "./ui";
 import { C4Diagram, type DiagramEdit } from "./C4Diagram";
 import { buildView, contextPlaces, docsOf, focusSystem, foldableNodes, foldedNodes, LEVEL_TITLE, subtree, type C4Level, type Positions } from "./c4";
 import { DocViewer } from "./DocViewer";
+import { ApiViewer, apisOf } from "./BlockApis";
+import { IssuedList } from "./IssuedAccess";
 import { addElement, CollectionEditor, COLLECTIONS, collectionOf, removeElement, useSecretNames, type Collection } from "./ModelEditor";
 import { ParamSecret } from "./ParamSecret";
 import { NodeButtons, NodePassword, openRemote, RemoteAccessPanel, SessionWindow, type RemoteSession } from "./modules/remote/RemoteAccess";
@@ -232,6 +234,9 @@ function Diagrams({ environmentId, title, model, picked, onPick, onChange, remot
     return null;
   };
   const openDocs = (id: string) => { const item = elementOf(id); if (item && docsOf(item).length) setDocsFor(item); };
+  // 1.100.0: the APIs (Swagger) of the block; calls need the saved contour (the proxy reads the saved model)
+  const [apisFor, setApisFor] = useState<Row | null>(null);
+  const openApis = (id: string) => { const item = elementOf(id); if (item && apisOf(item).length) setApisFor(item); };
   const own = (id: string) => id.split("@")[0].replace(/^(node|boundary):/, "");   // an instance of a container on a node is that container
   const layouts: Record<string, Positions> = model.layout && typeof model.layout === "object" ? model.layout : {};
   const CREATABLE: Record<C4Level, DiagramEdit["creatable"]> = {
@@ -359,7 +364,7 @@ function Diagrams({ environmentId, title, model, picked, onPick, onChange, remot
   return <div className="env-c4">
     {importing && <LanstateImport environmentId={environmentId} model={model} onClose={() => setImporting(false)}
       onApply={(next) => { onChange(next); setImporting(false); setLevel("deployment"); setToggled(new Set()); }} />}
-    <C4Diagram view={view} selected={picked.id} tools={tools} edit={edit} onDocs={openDocs}
+    <C4Diagram view={view} selected={picked.id} tools={tools} edit={edit} onDocs={openDocs} onApis={openApis}
       onOpen={(id, kind) => { if (kind === "place") openBlock(id); }}
       onRemote={remote ? (node, control) => connect(node, firstAccess(node), control) : undefined} canControl={!!remote?.allow_control}
       onToggle={level === "deployment" ? toggle : undefined}
@@ -376,10 +381,12 @@ function Diagrams({ environmentId, title, model, picked, onPick, onChange, remot
           {remote && pickedAccess.length > 0 && picked.id && <NodeButtons access={pickedAccess} allowControl={!!remote.allow_control} busy={connecting}
             onOpen={(index, control) => connect(picked.id!, index, control)} />}
           {picked.id && docsOf(elementOf(picked.id)).length > 0 && <button onClick={() => openDocs(picked.id!)} title="Документація блоку у вікні">📄 Документація</button>}
+          {picked.id && apisOf(elementOf(picked.id)).length > 0 && <button onClick={() => openApis(picked.id!)} title="API блоку (Swagger): методи й виклик">{"{ }"} API</button>}
           {editing && <button className="danger-action" onClick={removePicked} title="Видалити з моделі (у чернетці; «Зберегти» - нова версія)">🗑 Видалити</button>}
           <button className="link" onClick={() => onPick({ ...picked, id: null })} aria-label="Закрити панель елемента">✕ закрити</button></div>
         {/* 1.70.1: the password of the node's remote access is a hidden field inside «Віддалений доступ» of the form (secret store) */}
         <DocLinks item={(model[picked.collection] || []).find((item: Row) => item.id === picked.id)} />
+        <IssuedList item={(model[picked.collection] || []).find((item: Row) => item.id === picked.id)} model={model} />
         <CollectionEditor model={model} collection={picked.collection} selected={picked.id} compact onChange={onChange} onSelect={(collection, id) => onPick({ collection, id })}
           accessPassword={remote ? (node, access, index) => <NodePassword key={`${node.id}-${index}`} environment={environmentId} node={String(node.id)}
             access={{ ...access, index }} onError={onError} /> : undefined}
@@ -387,6 +394,7 @@ function Diagrams({ environmentId, title, model, picked, onPick, onChange, remot
             value={value} sharedNames={sharedSecretNames} onChoose={choose} onError={onError} />} />
       </> : null} />
     {docsFor && <DocViewer title={String(docsFor.name || docsFor.id)} docs={docsOf(docsFor)} onClose={() => setDocsFor(null)} />}
+    {apisFor && <ApiViewer title={String(apisFor.name || apisFor.id)} environment={environmentId} element={String(apisFor.id)} apis={apisOf(apisFor)} onClose={() => setApisFor(null)} />}
     {session && <SessionWindow session={session} onClose={() => setSession(null)}
       onControl={remote?.allow_control ? () => connect(session.node, session.index, true) : undefined} />}
   </div>;

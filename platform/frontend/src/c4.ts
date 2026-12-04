@@ -15,7 +15,8 @@ export type C4Level = "context" | "container" | "deployment";
 // 1.58.0: `remote` - the node has remote access (VNC/RDP/SSH): the diagram draws the buttons «керування» / «перегляд» on it
 export type C4Element = { id: string; kind: C4Kind; name: string; type: string; description: string; external: boolean; parent?: string; node?: string; remote?: boolean;
   /** 1.88.0: how many documents the block has (its «📄 Документація» button) */ docs?: number;
-  /** 1.91.0: the host of the integration (the first address among the parameters of its system type) */ host?: string };
+  /** 1.91.0: the host of the integration (the first address among the parameters of its system type) */ host?: string;
+  /** 1.100.0: how many APIs (Swagger) the block has (its «{ } API» button) */ apis?: number };
 // 1.59.0: `foldable` - a deployment node with something inside (nodes or containers): the diagram draws «⊟ згорнути» on it
 export type C4Group = { id: string; kind: "boundary" | "node"; name: string; type: string; lines: string[]; parent?: string; remote?: boolean; foldable?: boolean;
   /** 1.90.0: documents of an open deployment node (its «📄») */ docs?: number };
@@ -38,6 +39,11 @@ export function docsOf(item: Row | null | undefined): Row[] {
   return Array.isArray(item?.docs) ? item!.docs.filter((doc: Row) => doc && typeof doc.target === "string" && doc.target.trim()) : [];
 }
 
+/** 1.100.0: APIs (Swagger) of a block - an id and a specification each. */
+export function apisCount(item: Row | null | undefined): number {
+  return Array.isArray(item?.apis) ? item!.apis.filter((api: Row) => api && api.id && api.spec).length : 0;
+}
+
 /** 1.91.0: the host an integration talks to - the first `http(s)://` address among the parameters of the block. */
 export function hostOf(item: Row | null | undefined): string | undefined {
   const params = item?.params && typeof item.params === "object" ? Object.values(item.params as Row) : [];
@@ -49,14 +55,14 @@ export function hostOf(item: Row | null | undefined): string | undefined {
 }
 
 function person(item: Row): C4Element {
-  return { id: item.id, kind: "person", name: item.name || item.id, type: item.external ? "External Person" : "Person", description: item.description || "", external: !!item.external, docs: docsOf(item).length };
+  return { id: item.id, kind: "person", name: item.name || item.id, type: item.external ? "External Person" : "Person", description: item.description || "", external: !!item.external, docs: docsOf(item).length, apis: apisCount(item) };
 }
 function system(item: Row): C4Element {
-  return { id: item.id, kind: "system", name: item.name || item.id, type: item.external ? "External Software System" : "Software System", description: item.description || "", external: !!item.external, docs: docsOf(item).length, host: hostOf(item) };
+  return { id: item.id, kind: "system", name: item.name || item.id, type: item.external ? "External Software System" : "Software System", description: item.description || "", external: !!item.external, docs: docsOf(item).length, apis: apisCount(item), host: hostOf(item) };
 }
 function container(item: Row, systems: Map<string, Row>): C4Element {
   const external = !!systems.get(item.system)?.external;
-  return { id: item.id, kind: "container", name: item.name || item.id, type: `Container${item.technology ? `: ${item.technology}` : ""}`, description: item.description || "", external, docs: docsOf(item).length, host: hostOf(item) };
+  return { id: item.id, kind: "container", name: item.name || item.id, type: `Container${item.technology ? `: ${item.technology}` : ""}`, description: item.description || "", external, docs: docsOf(item).length, apis: apisCount(item), host: hostOf(item) };
 }
 
 /** Relations of the model raised to the elements a view shows; duplicates merged, a relation inside one element dropped. */
@@ -236,10 +242,10 @@ export function buildView(model: Row, level: C4Level, focus: string | null = foc
     const parent = node.parent && nodeById.has(node.parent) ? `node:${node.parent}` : undefined;
     if (folded.has(node.id)) {
       elements.push({ id: node.id, kind: "node", node: node.id, name: `${node.name || node.id} ⊞`, type: nodeType(node), parent,
-        description: [summary(node), ...addresses(node)].filter(Boolean).join(" · "), external: false, remote: hasRemote(node), docs: docsOf(node).length });
+        description: [summary(node), ...addresses(node)].filter(Boolean).join(" · "), external: false, remote: hasRemote(node), docs: docsOf(node).length, apis: apisCount(node) });
     } else if (node.kind === "infrastructure" && !children.has(node.id)) {
       elements.push({ id: node.id, kind: "infra", node: node.id, name: node.name || node.id, type: nodeType(node), parent,
-        description: [node.description || "", ...addresses(node)].filter(Boolean).join(" · "), external: false, remote: hasRemote(node), docs: docsOf(node).length });
+        description: [node.description || "", ...addresses(node)].filter(Boolean).join(" · "), external: false, remote: hasRemote(node), docs: docsOf(node).length, apis: apisCount(node) });
     } else {
       groups.push({ id: `node:${node.id}`, kind: "node", name: node.name || node.id, type: nodeType(node),
         lines: [...addresses(node), ...(Number(node.instances) > 1 ? [`x${node.instances}`] : [])], parent, remote: hasRemote(node),

@@ -9,6 +9,9 @@
   within its roles; ``required`` (1.62.0) - every request of the API but the login needs a person (session) or a
   service account (JWT); an Aftertime agent token is accepted only on its own addresses (``permissions.AGENT_TOKEN``)
   and is checked here before the endpoint. An anonymous request gets 401 with ``X-Aftertime-Login: required``.
+- 1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): a request needs a level in a section (``permissions.need``); roles
+  are made in «Доступ» (``access``), people come by one-time invitations; an administrator may look at Aftertime with
+  the roles of an invitation (``aftertime_preview`` cookie: read only, his own session stays, every start is journaled).
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ from app.db import SessionLocal
 from app.services import audit
 
 LOGIN_COOKIE = "aftertime_login"
+PREVIEW_COOKIE = "aftertime_preview"     # 1.101.0: an administrator sees Aftertime with the roles of an invitation
+PREVIEW_HOURS = 1
 _SIGNING = (os.environ.get("AUTH_SESSION_SECRET") or secrets.token_hex(32)).encode()
 
 
@@ -47,10 +52,15 @@ class Identity:
     email: str = ""
     roles: list[str] = field(default_factory=list)
     provider: str = ""
+    preview: dict[str, Any] | None = None   # 1.101.0: {"invite", "note", "by"} - an administrator in the test connection
 
     @property
     def permissions(self) -> set[str]:
         return permissions.permissions_of(self.roles)
+
+    @property
+    def sections(self) -> dict[str, str]:
+        return permissions.section_levels(self.roles)
 
     @property
     def actor(self) -> str:
@@ -58,7 +68,9 @@ class Identity:
 
     def view(self) -> dict[str, Any]:
         return {"kind": self.kind, "username": self.username, "name": self.name, "email": self.email, "roles": self.roles,
-                "provider": self.provider, "permissions": sorted(self.permissions)}
+                "provider": self.provider, "permissions": sorted(self.permissions), "sections": self.sections,
+                "flags": sorted(permissions.flags_of(self.roles)), "stand_admin": permissions.is_stand_admin(self.roles),
+                "preview": self.preview}
 
 
 def client_address(request: Request) -> str:
@@ -118,7 +130,62 @@ def identify(request: Request, db: Session, config: oidc.AuthSettings) -> Identi
     row = sessions.find(db, request.cookies.get(sessions.COOKIE, ""))
     if row is None:
         return None
-    return Identity("user", row.subject, row.username, row.name, row.email, list(row.roles or []), row.provider)
+    if not _still_valid(db, row):
+        return None
+    person = Identity("user", row.subject, row.username, row.name, row.email, list(row.roles or []), row.provider)
+    return _previewed(request, db, person) or person
+
+
+# 1.103.0: a session is checked against Keycloak at most every CHECK_SECONDS (per API process): a person deleted or
+# switched off there loses the session, changed roles take effect without a new sign-in (also for changes made in the
+# console of Keycloak). Keycloak away - the session stays as it was (no lock-out by an outage).
+CHECK_SECONDS = 120
+_CHECKED: dict[str, float] = {}
+
+
+def _check_keycloak(subject: str) -> dict[str, Any] | None | str:
+    try:
+        return keycloak_setup.user_state(keycloak_setup.admin_client(), subject)
+    except Exception:  # noqa: BLE001 - Keycloak away or no rights on the users
+        return "unknown"
+
+
+def _still_valid(db: Session, row: sessions.AuthSession) -> bool:
+    now = time.monotonic()
+    if now - _CHECKED.get(row.id, 0.0) < CHECK_SECONDS:
+        return True
+    _CHECKED[row.id] = now
+    if len(_CHECKED) > 5000:
+        _CHECKED.clear()
+    state = _check_keycloak(row.subject)
+    if state == "unknown":
+        return True
+    if state is None or not state["enabled"]:
+        audit.record(db, "auth.session.ended", actor=row.username, data={"reason": "deleted" if state is None else "disabled"})
+        db.delete(row)
+        db.commit()
+        _CHECKED.pop(row.id, None)
+        return False
+    if sorted(state["roles"]) != sorted(row.roles or []):
+        audit.record(db, "auth.session.roles", actor=row.username, data={"before": list(row.roles or []), "after": state["roles"]})
+        row.roles = state["roles"]
+        db.commit()
+    return True
+
+
+def _previewed(request: Request, db: Session, person: Identity) -> Identity | None:
+    """1.101.0: the test connection of an administrator - the roles of the invitation instead of his own, while the
+    invitation is still active and he is still an administrator of the stand."""
+    saved = _unsign(request.cookies.get(PREVIEW_COOKIE, ""))
+    if not saved or saved.get("by") != person.subject or not permissions.is_stand_admin(person.roles):
+        return None
+    from app.auth.roles_store import AuthInvite, invite_state  # noqa: PLC0415 - the store imports the database
+
+    invite = db.get(AuthInvite, str(saved.get("invite") or ""))
+    if invite is None or invite_state(invite) != "active":
+        return None
+    return Identity("user", person.subject, person.username, person.name, person.email, list(invite.roles or []),
+                    person.provider, preview={"invite": invite.id, "note": invite.note, "by": person.username})
 
 
 def _sign(data: dict[str, Any]) -> str:
@@ -159,6 +226,10 @@ def status(request: Request) -> dict[str, Any]:
             {"id": alias, "title": title} for alias, title in (("google", "Google"), ("microsoft", "Microsoft"))
             if state["providers"].get(alias)],
         "user": identity.view() if identity else None,
+        # 1.101.0: the sections of the menu with the level of the caller (anonymous in the optional mode - everything)
+        "sections": identity.sections if identity else (
+            {key: "admin" for key in permissions.SECTIONS} if config.mode == "optional" else {key: "none" for key in permissions.SECTIONS}),
+        "users_problem": state.get("users_problem", ""),
         # anonymous in the optional mode: everything, as before 1.56.0; in the required mode - nothing (1.62.0)
         "permissions": sorted(identity.permissions) if identity else (
             sorted(permissions.PERMISSIONS) if config.mode == "optional" else []),
@@ -169,9 +240,11 @@ def status(request: Request) -> dict[str, Any]:
 
 @router.get("/catalog")
 def catalog() -> dict[str, Any]:
-    return {"roles": [{"id": role, "keycloak": permissions.ROLE_PREFIX + role, "title": title,
-                       "permissions": sorted(permissions.ROLE_PERMISSIONS[role])} for role, title in permissions.ROLES.items()],
-            "permissions": [{"id": key, "title": title} for key, title in permissions.PERMISSIONS.items()]}
+    return {"roles": [role.view() for role in permissions.all_roles().values()],
+            "permissions": [{"id": key, "title": title} for key, title in permissions.PERMISSIONS.items()],
+            "sections": [{"id": key, "title": title} for key, title in permissions.SECTIONS.items()],
+            "levels": [{"id": key, "title": permissions.LEVEL_TITLES[key]} for key in permissions.LEVELS],
+            "flags": [{"id": key, "title": title} for key, title in permissions.FLAGS.items()]}
 
 
 @router.get("/login")
@@ -250,13 +323,14 @@ def logout(request: Request) -> JSONResponse:
                 pass
     response = JSONResponse({"logout_url": logout_url})
     response.delete_cookie(sessions.COOKIE, path="/")
+    response.delete_cookie(PREVIEW_COOKIE, path="/")
     return response
 
 
 @router.get("/sessions")
 def active_sessions(request: Request) -> list[dict[str, Any]]:
     identity: Identity | None = getattr(request.state, "identity", None)
-    if identity is None or "admin" not in identity.permissions:
+    if identity is None or identity.preview or not permissions.is_stand_admin(identity.roles):
         raise HTTPException(403, "Сеанси бачить лише адміністратор")
     with SessionLocal() as db:
         return sessions.active(db)
@@ -268,7 +342,10 @@ def _resolve(request: Request, config: oidc.AuthSettings) -> Identity | None:
 
 
 def install(app: FastAPI) -> None:
+    from app.auth import access  # noqa: PLC0415 - access imports this module
+
     app.include_router(router)
+    app.include_router(access.router)       # 1.101.0: roles, invitations, people, the test connection
 
     @app.middleware("http")
     async def authenticate(request: Request, call_next):  # noqa: ANN001, ANN202 - Starlette middleware
@@ -285,7 +362,7 @@ def install(app: FastAPI) -> None:
             return JSONResponse({"detail": f"Не вдалося перевірити токен: {problem}"}, status_code=503)
         request.state.identity = identity
         request.state.actor = identity.actor if identity else ""
-        need = permissions.required(request.method, request.url.path)
+        need = permissions.need(request.method, request.url.path)
         if identity is None and need and config.mode == "required":
             detail = "Потрібен вхід в Aftertime"
             if request.url.path.startswith(permissions.API + "/plugins/hooks/"):  # 1.65.0: an agent without its token
@@ -294,8 +371,11 @@ def install(app: FastAPI) -> None:
                                 headers={"X-Aftertime-Login": "required", "WWW-Authenticate": 'Bearer realm="aftertime"'})
         if identity is not None and identity.kind in ("agent", "agent-session"):
             return await call_next(request)  # its own addresses only (identify); the endpoint checks the token again
-        if identity is not None and need and need not in identity.permissions:
-            return JSONResponse({"detail": f"Немає права «{permissions.PERMISSIONS.get(need, need)}» ({need}); "
+        if identity is not None and identity.preview and request.method.upper() not in ("GET", "HEAD", "OPTIONS") \
+                and not request.url.path.startswith(permissions.API + "/auth/"):
+            return JSONResponse({"detail": "Тестове підключення за запрошенням: лише перегляд, зміни недоступні"}, status_code=403)
+        if identity is not None and need and not permissions.allows(identity.roles, need):
+            return JSONResponse({"detail": f"Немає доступу: потрібен рівень {permissions.describe(need)}; "
                                            f"ролі: {', '.join(identity.roles) or 'немає'}"}, status_code=403)
         return await call_next(request)
 

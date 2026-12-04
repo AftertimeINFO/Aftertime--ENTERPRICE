@@ -59,3 +59,66 @@
 .login-card button:hover { filter: brightness(1.08); }
 .login-card button:disabled { opacity: 0.5; cursor: default; }
 .login-card button:focus-visible { outline: 2px solid var(--cyan, #64d8cb); outline-offset: 2px; }
+/* 1.101.0: the page of an invitation, the banner of the test connection, «Доступ» */
+.invite-card { width: min(480px, 100%); }
+.invite-roles { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.invite-sections { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; background: #081210; border: 1px solid var(--line, #1b342b); border-radius: 8px; font-size: 13px; }
+.invite-sections div { display: flex; justify-content: space-between; gap: 12px; }
+.invite-sections em { font-style: normal; color: var(--signal, #b7f34a); }
+.invite-form { display: flex; flex-direction: column; gap: 10px; }
+.invite-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted, #80958d); }
+.invite-form input { height: 36px; padding: 0 10px; color: #e7f0ec; background: #081210; border: 1px solid var(--line, #1b342b); border-radius: 6px; font: 14px Inter, system-ui, sans-serif; }
+.invite-form input:focus { outline: 2px solid var(--cyan, #64d8cb); outline-offset: 0; }
+.invite-preview { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--cyan, #64d8cb); border-radius: 8px; }
+.login-card button.secondary { color: var(--cyan, #64d8cb); background: transparent; border-color: var(--cyan, #64d8cb); }
+.login-card small.ok { padding: 8px 10px; background: #12230f; border-left: 3px solid var(--signal, #b7f34a); border-radius: 6px; }
+.preview-banner { display: flex; align-items: center; gap: 12px; padding: 6px 16px; color: #07110e; background: var(--cyan, #64d8cb);
+  font: 600 13px/1.3 Inter, system-ui, sans-serif; }
+.preview-banner button { margin-left: auto; height: 26px; padding: 0 12px; color: #e7f0ec; background: #07110e; border: 0; border-radius: 13px; cursor: pointer; font: inherit; }
+.access-view { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; overflow: auto; height: 100%; box-sizing: border-box; color: #e7f0ec; font: 13px/1.4 Inter, system-ui, sans-serif; }
+.access-view .muted { color: var(--muted, #80958d); }
+.access-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line, #1b342b); }
+.access-tabs button { padding: 8px 14px; color: var(--muted, #80958d); background: transparent; border: 0; border-bottom: 2px solid transparent; cursor: pointer; font: 600 13px Inter, system-ui, sans-serif; }
+.access-tabs button.active { color: #e7f0ec; border-bottom-color: var(--signal, #b7f34a); }
+.access-split { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+.access-list { display: flex; flex-direction: column; gap: 4px; }
+.access-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; color: inherit; background: #0b1713; border: 1px solid var(--line, #1b342b); border-radius: 8px; text-align: left; cursor: pointer; font: inherit; }
+.access-list button.active { border-color: var(--signal, #b7f34a); }
+.access-list small, .access-table small { display: block; color: var(--muted, #80958d); font-size: 11px; }
+.access-list .access-new { align-items: center; color: var(--signal, #b7f34a); border-style: dashed; }
+.access-editor, .access-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; background: #0b1713; border: 1px solid var(--line, #1b342b); border-radius: 10px; }
+.access-card h3 { margin: 0; font-size: 15px; }
+.access-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+.access-fields label, .access-wide { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted, #80958d); }
+.access-fields .grow { flex: 1; min-width: 220px; }
+.access-view input:not([type=radio]):not([type=checkbox]), .access-view select { height: 32px; padding: 0 10px; color: #e7f0ec; background: #081210; border: 1px solid var(--line, #1b342b); border-radius: 6px; font: 13px Inter, system-ui, sans-serif; }
+.access-view input:disabled { opacity: 0.6; }
+.access-matrix { border-collapse: collapse; width: 100%; }
+.access-matrix th, .access-matrix td { padding: 6px 8px; border-bottom: 1px solid var(--line, #1b342b); text-align: center; }
+.access-matrix tbody th { text-align: left; font-weight: 500; }
+.access-matrix tbody th small { display: block; color: var(--muted, #80958d); font-size: 11px; font-weight: 400; }
+.access-matrix thead th { color: var(--muted, #80958d); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.access-matrix input { accent-color: var(--signal, #b7f34a); width: 16px; height: 16px; }
+.access-flags { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line, #1b342b); border-radius: 8px; padding: 8px 12px; }
+.access-flags legend { color: var(--muted, #80958d); font-size: 12px; padding: 0 4px; }
+.access-flags label, .access-role-picker label { display: flex; align-items: center; gap: 8px; }
+.access-role-picker { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.access-view button:not(.access-tabs button):not(.access-list button) { height: 30px; padding: 0 12px; color: #e7f0ec; background: #12261f; border: 1px solid var(--line, #1b342b); border-radius: 15px; cursor: pointer; font: 600 12px Inter, system-ui, sans-serif; }
+.access-view button.primary { color: #07110e; background: var(--signal, #b7f34a); border-color: var(--signal, #b7f34a); }
+.access-view button:disabled { opacity: 0.5; cursor: default; }
+.access-view button.danger-action { color: var(--red, #ff786d); }
+.access-view a { color: var(--cyan, #64d8cb); }
+.access-link { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px dashed var(--signal, #b7f34a); border-radius: 8px; }
+.access-link code { word-break: break-all; color: var(--signal, #b7f34a); font-size: 12px; }
+.access-invites { display: flex; flex-direction: column; gap: 14px; }
+.access-table { width: 100%; border-collapse: collapse; }
+.access-table th { text-align: left; color: var(--muted, #80958d); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 8px; border-bottom: 1px solid var(--line, #1b342b); }
+.access-table td { padding: 8px; border-bottom: 1px solid var(--line, #1b342b); vertical-align: top; }
+.access-table tr.disabled td { opacity: 0.55; }
+.access-state { padding: 2px 8px; border-radius: 10px; font-size: 11px; border: 1px solid var(--line, #1b342b); }
+.access-state.active { color: var(--signal, #b7f34a); border-color: #3c5a1e; }
+.access-state.used { color: var(--cyan, #64d8cb); }
+.access-state.revoked, .access-state.expired { color: var(--muted, #80958d); }
+.ok-note { color: var(--signal, #b7f34a); }
+@media (max-width: 900px) { .access-split { grid-template-columns: 1fr; } }

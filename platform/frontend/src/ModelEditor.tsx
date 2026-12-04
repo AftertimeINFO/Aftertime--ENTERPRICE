@@ -1,3 +1,5 @@
+import { ApisField } from "./BlockApis";
+import { IssuedField } from "./IssuedAccess";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type Row } from "./api";
 import { DocsField, SystemTypeFields } from "./SystemTypes";
@@ -94,7 +96,7 @@ export function useSecretNames(wanted: boolean): string[] | null {
     let alive = true;
     // 1.75.1: only shared secrets - not the keys of plugins (a Bitrix24 webhook is no VNC password) nor the own passwords of nodes
     api.secrets().then((rows) => { if (alive) setNames(rows.filter((row: Row) => row.set).map((row: Row) => String(row.name))
-      .filter((name: string) => !name.startsWith("plugin.") && !name.startsWith("remote.") && !name.startsWith("param."))); }).catch(() => { if (alive) setNames([]); });
+      .filter((name: string) => !name.startsWith("plugin.") && !name.startsWith("remote.") && !name.startsWith("param.") && !name.startsWith("api."))); }).catch(() => { if (alive) setNames([]); });
     return () => { alive = false; };
   }, [wanted]);
   return names;
@@ -143,7 +145,7 @@ export function CollectionEditor({ model, collection, selected, compact, onChang
       </tr>)}</tbody>
     </table>
     <button onClick={add}>＋ {COLLECTIONS.find((item) => item.key === collection)?.title}</button></>}
-    {open >= 0 && <ElementForm collection={collection} item={items[open]} refs={refs} secretNames={secretNames} accessPassword={accessPassword} paramSecret={paramSecret}
+    {open >= 0 && <ElementForm collection={collection} item={items[open]} model={model} refs={refs} secretNames={secretNames} accessPassword={accessPassword} paramSecret={paramSecret}
       onChange={(next) => { setItems(items.map((item, index) => (index === open ? next : item))); if (collection !== "relations" && next.id !== items[open].id) onSelect?.(collection, next.id); }}
       onRename={(from, to) => onChange(renameEverywhere({ ...model, [collection]: items.map((item, index) => (index === open ? { ...item, id: to } : item)) }, from, to))} />}
   </div>;
@@ -162,8 +164,8 @@ export function renameEverywhere(model: Row, from: string, to: string): Row {
   };
 }
 
-function ElementForm({ collection, item, refs, secretNames, accessPassword, paramSecret, onChange, onRename }: {
-  collection: Collection; item: Row; refs: Record<string, { id: string; name: string }[]>;
+function ElementForm({ collection, item, model, refs, secretNames, accessPassword, paramSecret, onChange, onRename }: {
+  collection: Collection; item: Row; model?: Row; refs: Record<string, { id: string; name: string }[]>;
   secretNames: string[] | null; accessPassword?: Props["accessPassword"]; paramSecret?: Props["paramSecret"];
   onChange: (item: Row) => void; onRename: (from: string, to: string) => void;
 }) {
@@ -230,6 +232,8 @@ function ElementForm({ collection, item, refs, secretNames, accessPassword, para
       {(collection === "systems" || collection === "containers") && <SystemTypeFields item={item} secretNames={secretNames} onChange={onChange} nodes={refs.nodes}
         secretField={paramSecret ? (param, value, choose) => paramSecret(item, param, value, choose) : undefined} />}
       {collection !== "relations" && collection !== "endpoints" && <DocsField item={item} onChange={onChange} />}
+      {collection !== "relations" && collection !== "endpoints" && <ApisField item={item} onChange={onChange} />}
+      {collection !== "relations" && collection !== "endpoints" && <IssuedField item={item} model={model} onChange={onChange} />}
     </div>
   </div>;
 }

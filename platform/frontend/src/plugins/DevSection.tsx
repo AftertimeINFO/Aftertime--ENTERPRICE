@@ -18,6 +18,8 @@ const SETTINGS_STORE = "aftertime.dev-settings-view";
 const MAIN_VIEWS = ["devportal/tasks", "devportal/stats", "vault/notes", "vault/graph"];
 const SETTINGS_ORDER = ["devportal/settings", "agents/sessions", "agents/setup", "agents/policy", "hooks/hooks", "mockups/forms", "mockups/test"];
 const SETTINGS = "settings";
+/** 1.99.0: views shown as sections of the top menu (App.tsx), so not in «Розробка». */
+const TOP_SECTIONS = ["edt/workbench"];
 
 function storedSettingsView(): string {
   try { return window.localStorage.getItem(SETTINGS_STORE) || ""; } catch { return ""; }
@@ -64,7 +66,8 @@ export function DevSection({ onError, onOpenTab }: { onError: (message: string) 
   const load = useCallback(() => pluginsApi.list().then(setPlugins).catch((error) => { setPlugins([]); onError(String(error.message || error)); }), [onError]);
   useEffect(() => { load(); }, [load]);
   const entries = useMemo(() => (plugins || []).filter((plugin) => plugin.enabled).flatMap((plugin) =>
-    plugin.views.filter((item) => PLUGIN_VIEWS[plugin.id]?.[item.id]).map((item) => ({ key: `${plugin.id}/${item.id}`, plugin, item }))), [plugins]);
+    // 1.99.0: «EDT» is a section of the top menu, not a view of «Розробка»
+    plugin.views.filter((item) => PLUGIN_VIEWS[plugin.id]?.[item.id] && !TOP_SECTIONS.includes(`${plugin.id}/${item.id}`)).map((item) => ({ key: `${plugin.id}/${item.id}`, plugin, item }))), [plugins]);
   // 1.87.0: a view with "main": true in plugin.json (e.g. «EDT» of an external plugin) is on the panel too, after the others
   const mainKeys = [...MAIN_VIEWS, ...entries.filter((entry) => entry.item.main && !MAIN_VIEWS.includes(entry.key)).map((entry) => entry.key)];
   const mainEntries = mainKeys.map((key) => entries.find((entry) => entry.key === key)).filter(Boolean) as typeof entries;

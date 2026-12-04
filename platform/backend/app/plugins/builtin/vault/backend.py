@@ -285,7 +285,8 @@ class Indexer:
 
 # 1.90.0: documentation of blocks written from the interface
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
-UPLOAD_EXT = ATTACHMENT_EXT | {NOTE_EXT}
+SPEC_EXT = {".yaml", ".yml", ".json"}       # 1.100.0: OpenAPI specifications of the APIs of blocks (served as text)
+UPLOAD_EXT = ATTACHMENT_EXT | {NOTE_EXT} | SPEC_EXT
 
 
 def clean_name(name: str) -> str:
@@ -443,6 +444,9 @@ def router(ctx: Any) -> APIRouter:
     @api.get("/file")
     def attachment(path: str, db: Session = Depends(get_db)) -> FileResponse:
         full = disk(db).safe(path)          # 1.90.0: a file needs no index (opens right after a restart too)
+        if full.suffix.lower() in SPEC_EXT:      # 1.100.0: a specification of an API - text, never run by the browser
+            return FileResponse(full, media_type="text/plain; charset=utf-8",
+                                headers={"Content-Security-Policy": "default-src 'none'", "X-Content-Type-Options": "nosniff"})
         if full.suffix.lower() not in ATTACHMENT_EXT:
             raise HTTPException(404, "Документ не знайдено")
         media = mimetypes.guess_type(full.name)[0] or "application/octet-stream"

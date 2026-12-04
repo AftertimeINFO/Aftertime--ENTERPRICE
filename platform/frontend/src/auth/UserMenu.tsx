@@ -8,7 +8,8 @@ import "./auth.css";
 type Status = {
   mode: string; ready: boolean; problem: string;
   providers: { id: string; title: string }[];
-  user: null | { kind: string; username: string; name: string; email: string; roles: string[]; provider: string; permissions: string[] };
+  user: null | { kind: string; username: string; name: string; email: string; roles: string[]; provider: string; permissions: string[];
+    stand_admin?: boolean; preview?: null | { invite: string; note: string; by: string } };
   account_url: string;
 };
 
@@ -41,6 +42,7 @@ export function UserMenu() {
   const [status, setStatus] = useState<Status | null>(null);
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState("");
+  const [titles, setTitles] = useState<Record<string, string>>({});   // 1.101.0: roles made in «Доступ» have their own titles
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -54,6 +56,9 @@ export function UserMenu() {
       window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
     }
     fetch("/api/v1/auth/status").then((response) => response.ok ? response.json() : null).then(setStatus).catch(() => setStatus(null));
+    fetch("/api/v1/auth/catalog").then((response) => response.ok ? response.json() : null)
+      .then((catalog) => catalog && setTitles(Object.fromEntries((catalog.roles || []).map((role: { id: string; title: string }) => [role.id, role.title]))))
+      .catch(() => null);
   }, []);
   // closed by a click outside and by Esc (focus goes back to the avatar)
   useEffect(() => {
@@ -112,7 +117,7 @@ export function UserMenu() {
   }
 
   const display = user.name || user.username;
-  const roles = user.roles.map((role) => ROLE_TITLES[role] || role);
+  const roles = user.roles.map((role) => titles[role] || ROLE_TITLES[role] || role);
   const color = `hsl(${hue(user.username)} 45% 38%)`;
   return <div className="user-menu" ref={root}>
     <button ref={trigger} className="user-avatar-button" aria-haspopup="menu" aria-expanded={open}
@@ -135,6 +140,12 @@ export function UserMenu() {
           : <i>Ролей немає - зверніться до адміністратора</i>}
       </div>
       <small className="user-pop-note" title={user.permissions.join(", ")}>Права: {user.permissions.join(", ") || "—"}</small>
+      {user.preview && <small className="user-pop-note">Тестове підключення за запрошенням (ролі запрошення)</small>}
+      {user.kind === "user" && user.stand_admin && !user.preview && <>
+        <hr />
+        <a role="menuitem" className="user-item" href="#/access/roles" onClick={() => setOpen(false)}>
+          Доступ і ролі<small>ролі й права, запрошення, користувачі</small></a>
+      </>}
       {user.kind === "user" && <>
         <hr />
         <a role="menuitem" className="user-item" href={status.account_url} target="_blank" rel="noreferrer">

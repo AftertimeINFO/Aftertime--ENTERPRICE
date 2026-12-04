@@ -10,6 +10,9 @@ from app.api.agent import router as agent_router
 from app.api.e2e import router as e2e_router
 from app.api.environments import recover_interrupted_runs
 from app.api.environments import router as environments_router
+from app.api.block_apis import public_router as public_apis_router
+from app.api.block_apis import router as block_apis_router  # 1.100.0: API (Swagger) of blocks
+from app.api.issued_access import router as issued_access_router  # 1.104.0: access we issued
 from app.api.model_lab import router as model_lab_router
 from app.api.packs import router as packs_router
 from app.api.pipelines import router as pipelines_router
@@ -28,7 +31,7 @@ from app.db import engine
 
 app = FastAPI(
     title="Aftertime Platform API",
-    version="1.98.0",
+    version="1.104.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(
@@ -57,6 +60,9 @@ app.include_router(test_scenarios_router)
 app.include_router(stand_router)
 app.include_router(agent_router)
 app.include_router(environments_router)
+app.include_router(block_apis_router)
+app.include_router(issued_access_router)
+app.include_router(public_apis_router)
 app.include_router(pipelines_router)
 app.include_router(vm_files_router)
 # 1.9.0: plugins (developer interface, docs/developer-portal.md) - core API and every plugin's router

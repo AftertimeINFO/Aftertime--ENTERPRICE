@@ -50,6 +50,7 @@ def test_roles_and_contour_permissions():
     roles = permissions.roles_from_claims(claims)
     assert roles == ["viewer", "developer"]
     assert {"edit", "remote.control"} <= permissions.permissions_of(roles)
+    assert permissions.roles_from_claims({"realm_access": {"roles": ["aftertime-rental-admin"]}}) in ([], ["rental-admin"])
     assert "admin" not in permissions.permissions_of(roles)
     prod = {"permissions": {"remote.control": ["admin"]}}
     assert permissions.allowed_in_contour({}, "remote.control", roles)
@@ -83,6 +84,7 @@ def client(monkeypatch):
     monkeypatch.setattr(oidc, "settings", lambda: CONFIG)
     monkeypatch.setattr(oidc, "key_for", lambda kid, config: KEY.public_key())
     monkeypatch.setattr(auth.keycloak_setup, "start", lambda: None)
+    monkeypatch.setattr(auth, "_check_keycloak", lambda subject: "unknown")   # 1.103.0: no Keycloak in the tests
     app = FastAPI()
     auth.install(app)
 
@@ -106,7 +108,7 @@ def test_middleware_service_accounts_and_anonymous(client):
     assert client.get("/api/v1/lab/thing", headers=ci).json() == {"actor": "service:aftertime-ci"}
     assert client.post("/api/v1/lab/e2e-runs/r1/stop", headers=ci).status_code == 200
     denied = client.put("/api/v1/lab/secrets/X", headers=ci)
-    assert denied.status_code == 403 and "admin" in denied.json()["detail"]
+    assert denied.status_code == 403 and "Адміністрування" in denied.json()["detail"]
     # optional mode: anonymous works as before
     assert client.put("/api/v1/lab/secrets/X").status_code == 200
     # an Aftertime agent token (not a JWT) is left to its endpoint
@@ -218,3 +220,197 @@ def test_agent_session_token(client, monkeypatch):
         assert client.post("/api/v1/plugins/hooks/sessions/s-1/run/update", headers=forged).status_code == 401
     anonymous = client.post("/api/v1/plugins/hooks/sessions/s-1/run/update")
     assert anonymous.status_code == 401 and "AFTERTIME_SESSION_TOKEN" in anonymous.json()["detail"]
+
+
+RENTAL = permissions.Role("rental-admin", "Адміністратор прокатної системи", sections={"contours": "admin"},
+                          flags=frozenset({"remote.view", "remote.control", "secrets.reveal"}))
+
+
+@pytest.fixture()
+def rental_role():
+    permissions.set_custom({"rental-admin": RENTAL})
+    yield RENTAL
+    permissions.invalidate()
+
+
+def test_sections_of_addresses():
+    """1.101.0: a request needs a level in a section; an unknown address belongs to «system»."""
+    assert permissions.need("GET", "/api/v1/lab/tests") == permissions.Need("view", ("tests", "results", "prep", "api"))
+    assert permissions.need("PUT", "/api/v1/lab/secrets/X") == permissions.Need("admin", ("contours",))
+    assert permissions.need("PUT", "/api/v1/lab/environments/prod") == permissions.Need("admin", ("contours",))
+    assert permissions.need("GET", "/api/v1/lab/environments") .sections == permissions._TESTING
+    assert permissions.need("PUT", "/api/v1/plugins/agents") == permissions.Need("admin", ("system",))
+    assert permissions.need("POST", "/api/v1/plugins/agents/sessions") == permissions.Need("edit", ("dev",))
+    assert permissions.need("POST", "/api/v1/plugins/vault/blocks/x") .sections == ("dev", "contours")
+    assert permissions.need("POST", "/api/v1/lab/e2e-runs/r/stop") == permissions.Need("run", ("tests",))
+    assert permissions.need("POST", "/api/v1/lab/environments/prod/modules/remote/connect") == permissions.Need("view", ("contours",), "remote.view")
+    assert permissions.need("GET", "/api/v1/lab/workspace") == permissions.Need("view", ("*",))
+    assert permissions.need("GET", "/api/v1/lab/something-new").sections == ("system",)
+    assert permissions.need("GET", "/api/v1/plugins/external-x/items").sections == ("dev",)
+    assert permissions.need("GET", "/api/v1/auth/status") is None
+
+
+def test_rental_admin_sees_only_contours(rental_role):
+    roles = ["rental-admin"]
+    levels = permissions.section_levels(roles)
+    assert levels["contours"] == "admin" and all(level == "none" for key, level in levels.items() if key != "contours")
+    allowed = lambda method, path: permissions.allows(roles, permissions.need(method, path))  # noqa: E731
+    for method, path in (("GET", "/api/v1/lab/environments"), ("PUT", "/api/v1/lab/environments/prod"), ("POST", "/api/v1/lab/environments"),
+                         ("PUT", "/api/v1/lab/secrets/X"), ("GET", "/api/v1/lab/secret-store"), ("PUT", "/api/v1/lab/c4/system-types"),
+                         ("GET", "/api/v1/plugins/vault/note"), ("POST", "/api/v1/lab/environments/prod/modules/remote/connect"),
+                         ("GET", "/api/v1/lab/workspace"), ("GET", "/api/v1/plugins")):
+        assert allowed(method, path), (method, path)
+    for method, path in (("GET", "/api/v1/lab/tests"), ("GET", "/api/v1/lab/reports"), ("GET", "/api/v1/plugins/agents/sessions"),
+                         ("GET", "/api/v1/plugins/edt/tree"), ("GET", "/api/v1/plugins/architecture/objects"), ("GET", "/api/v1/lab/pipelines/runs"),
+                         ("GET", "/api/v1/lab/stand/files"), ("GET", "/api/v1/lab/packs"), ("PUT", "/api/v1/plugins/vault/settings"),
+                         ("POST", "/api/v1/lab/e2e-runs/r/stop"), ("GET", "/api/v1/lab/new-endpoint")):
+        assert not allowed(method, path), (method, path)
+    assert permissions.allowed_in_contour({}, "admin", roles) and permissions.allowed_in_contour({}, "secrets.reveal", roles)
+    assert not permissions.allowed_in_contour({"permissions": {"remote.control": ["admin"]}}, "remote.control", roles)
+    assert not permissions.is_stand_admin(roles) and permissions.is_stand_admin(["admin"])
+    assert "admin" not in permissions.permissions_of(roles)
+    # the built-in roles keep what they had
+    assert permissions.allows(["viewer"], permissions.need("GET", "/api/v1/lab/new-endpoint"))
+    assert not permissions.allows(["viewer"], permissions.need("POST", "/api/v1/lab/e2e-runs/r/stop"))
+    assert permissions.allows(["developer"], permissions.need("POST", "/api/v1/plugins/agents/sessions"))
+    assert not permissions.allows(["developer"], permissions.need("PUT", "/api/v1/lab/secrets/X"))
+
+
+def test_role_validation():
+    from app.auth.roles_store import validate
+
+    value, problems = validate({"id": "rental-ops", "title": "Оператор", "sections": {"contours": "view", "tests": "none"}, "flags": ["remote.view"]}, new=True)
+    assert problems == [] and value["sections"] == {"contours": "view"}
+    assert validate({"id": "admin", "title": "x", "sections": {"contours": "view"}}, new=True)[1]
+    assert validate({"id": "Bad Id", "title": "x", "sections": {"contours": "view"}}, new=True)[1]
+    assert validate({"id": "ok-id", "title": "x", "sections": {"nowhere": "view"}}, new=True)[1]
+    assert validate({"id": "ok-id", "title": "x", "sections": {}}, new=True)[1]
+    assert validate({"id": "ok-id", "title": "x", "sections": {"contours": "god"}}, new=True)[1]
+
+
+def test_rental_admin_through_the_middleware(client, rental_role):
+    with SessionLocal() as db:
+        value = sessions.create(db, claims={"sub": "u-rental", "preferred_username": "rental-test"}, roles=["rental-admin"],
+                                id_token="x", client="127.0.0.1", hours=1)
+    app = client.app
+
+    @app.get("/api/v1/lab/tests")
+    def tests_list() -> list:
+        return []
+
+    try:
+        client.cookies.set(sessions.COOKIE, value)
+        assert client.put("/api/v1/lab/secrets/X").status_code == 200
+        denied = client.get("/api/v1/lab/tests")
+        assert denied.status_code == 403 and "Тести" in denied.json()["detail"]
+        assert client.get("/api/v1/lab/thing").status_code == 403          # an address of no section - «system»
+        status = client.get("/api/v1/auth/status").json()
+        assert status["sections"]["contours"] == "admin" and status["sections"]["tests"] == "none"
+        assert status["user"]["stand_admin"] is False
+        assert client.get("/api/v1/auth/admin/roles").status_code == 403
+    finally:
+        client.cookies.clear()
+        with SessionLocal() as db:
+            sessions.end(db, value)
+
+
+def test_invitation_preview_and_accept(client, rental_role, monkeypatch):
+    """An administrator makes an invitation, looks through it (read only, the invitation stays), the person makes the account."""
+    from app.auth import keycloak_setup
+    from app.auth.roles_store import AuthInvite
+
+    made = {}
+    monkeypatch.setattr(keycloak_setup, "admin_client", lambda: object())
+    monkeypatch.setattr(keycloak_setup, "create_user", lambda admin, **kwargs: made.update(kwargs) or "kc-1")
+    with SessionLocal() as db:
+        admin_value = sessions.create(db, claims={"sub": "u-admin", "preferred_username": "admin-test"}, roles=["admin"],
+                                      id_token="x", client="127.0.0.1", hours=1)
+    invite_id = None
+    try:
+        client.cookies.set(sessions.COOKIE, admin_value)
+        created = client.post("/api/v1/auth/admin/invites", json={"roles": ["rental-admin"], "note": "test", "days": 1})
+        assert created.status_code == 200, created.text
+        invite_id, link = created.json()["id"], created.json()["link"]
+        token_value = link.rsplit("/", 1)[-1]
+        page = client.get(f"/api/v1/auth/invite/{token_value}").json()
+        assert page["state"] == "active" and page["can_preview"] and page["sections"]["contours"] == "admin"
+        started = client.post(f"/api/v1/auth/invite/{token_value}/preview")
+        assert started.status_code == 200
+        client.cookies.set(auth.PREVIEW_COOKIE, started.cookies[auth.PREVIEW_COOKIE])
+        status = client.get("/api/v1/auth/status").json()
+        assert status["user"]["preview"]["invite"] == invite_id and status["sections"]["tests"] == "none"
+        assert status["user"]["username"] == "admin-test"
+        blocked = client.put("/api/v1/lab/secrets/X")
+        assert blocked.status_code == 403 and "лише перегляд" in blocked.json()["detail"]
+        assert client.get("/api/v1/lab/thing").status_code == 403
+        assert client.post("/api/v1/auth/admin/invites", json={"roles": ["viewer"]}).status_code == 403
+        assert client.post("/api/v1/auth/preview/end").status_code == 200
+        client.cookies.delete(auth.PREVIEW_COOKIE)
+        assert client.get("/api/v1/auth/status").json()["user"]["preview"] is None
+        # the person: a weak password is refused, then the account is made once
+        client.cookies.clear()
+        weak = client.post(f"/api/v1/auth/invite/{token_value}/accept", json={"username": "ren.ops", "name": "Тест Тестовий", "password": "short"})
+        assert weak.status_code == 422
+        good = client.post(f"/api/v1/auth/invite/{token_value}/accept",
+                           json={"username": "ren.ops", "name": "Тест Тестовий", "email": "", "password": "Long-enough-1"})
+        assert good.status_code == 422 and "пошту" in good.json()["detail"]
+        good = client.post(f"/api/v1/auth/invite/{token_value}/accept",
+                           json={"username": "ren.ops", "name": "Тест Тестовий", "email": "ren.ops@example.test", "password": "Long-enough-1"})
+        assert good.status_code == 200, good.text
+        assert made["roles"] == ["rental-admin"] and made["username"] == "ren.ops"
+        again = client.post(f"/api/v1/auth/invite/{token_value}/accept",
+                            json={"username": "ren.ops2", "name": "Тест Другий", "email": "ops2@example.test", "password": "Long-enough-1"})
+        assert again.status_code == 409
+        assert client.get(f"/api/v1/auth/invite/{token_value}").json()["state"] == "used"
+    finally:
+        client.cookies.clear()
+        with SessionLocal() as db:
+            sessions.end(db, admin_value)
+            if invite_id:
+                db.delete(db.get(AuthInvite, invite_id))
+            db.commit()
+
+
+def test_sessions_follow_keycloak(client, monkeypatch):
+    """1.103.0: a session ends when the account is switched off or deleted; changed roles take effect without a new sign-in;
+    an administrator changing roles or switching an account off ends its sessions at once."""
+    from app.auth import access as access_module
+
+    state = {"u-follow": {"enabled": True, "roles": ["viewer"]}}
+    monkeypatch.setattr(auth, "_check_keycloak", lambda subject: state.get(subject))
+    monkeypatch.setattr(auth, "CHECK_SECONDS", 0)
+    with SessionLocal() as db:
+        value = sessions.create(db, claims={"sub": "u-follow", "preferred_username": "follow-test"}, roles=["viewer"],
+                                id_token="x", client="127.0.0.1", hours=1)
+        admin_value = sessions.create(db, claims={"sub": "u-admin2", "preferred_username": "admin-test2"}, roles=["admin"],
+                                      id_token="x", client="127.0.0.1", hours=1)
+    state["u-admin2"] = {"enabled": True, "roles": ["admin"]}
+    try:
+        client.cookies.set(sessions.COOKIE, value)
+        assert client.get("/api/v1/lab/thing").status_code == 200
+        state["u-follow"]["roles"] = ["tester"]
+        assert client.get("/api/v1/auth/status").json()["user"]["roles"] == ["tester"]
+        state["u-follow"]["enabled"] = False
+        assert client.get("/api/v1/auth/status").json()["user"] is None
+        with SessionLocal() as db:
+            assert sessions.find(db, value) is None
+        # the administrator: new roles / switching off end the person's sessions at once
+        with SessionLocal() as db:
+            value = sessions.create(db, claims={"sub": "u-follow", "preferred_username": "follow-test"}, roles=["viewer"],
+                                    id_token="x", client="127.0.0.1", hours=1)
+        state["u-follow"]["enabled"] = True
+        monkeypatch.setattr(access_module.keycloak_setup, "admin_client", lambda: object())
+        monkeypatch.setattr(access_module.keycloak_setup, "set_user_roles", lambda admin, user, roles: roles)
+        monkeypatch.setattr(access_module.keycloak_setup, "set_enabled", lambda admin, user, enabled: None)
+        client.cookies.set(sessions.COOKIE, admin_value)
+        changed = client.put("/api/v1/auth/admin/users/u-follow/roles", json={"roles": ["tester"]})
+        assert changed.status_code == 200 and changed.json()["sessions_ended"] == 1
+        with SessionLocal() as db:
+            assert sessions.find(db, value) is None
+        assert client.put("/api/v1/auth/admin/users/u-admin2/enabled", json={"enabled": False}).status_code == 409
+        assert client.put("/api/v1/auth/admin/users/u-follow/enabled", json={"enabled": False}).json()["enabled"] is False
+    finally:
+        client.cookies.clear()
+        with SessionLocal() as db:
+            sessions.end_subject(db, "u-follow")
+            sessions.end_subject(db, "u-admin2")

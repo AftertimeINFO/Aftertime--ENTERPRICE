@@ -20,6 +20,7 @@ type Props = { view: C4View; selected?: string | null; onSelect?: (id: string, k
   /** 1.59.0: «⊞ структура» on a folded node, «⊟ згорнути» on an open one */ onToggle?: (node: string) => void;
   /** 1.73.0: controls of the page (level, system, import) in the one toolbar of the diagram - no second row */ tools?: ReactNode;
   /** 1.88.0: «📄 Документація» on a block with documents - opens them */ onDocs?: (id: string) => void;
+  /** 1.100.0: «{ } API» on a block with APIs (Swagger) - opens them */ onApis?: (id: string) => void;
   /** 1.78.0: the edit mode on the diagram itself (move blocks, add blocks, draw relations) */ edit?: DiagramEdit };
 
 /** 1.78.0: what the page lets the diagram change; every change goes to the draft of the contour («Зберегти» keeps it). */
@@ -47,8 +48,8 @@ function fillOf(element: C4Element): string {
   return element.external ? FILL.containerExternal : FILL.container;
 }
 
-function ElementShape({ element, box, selected, target, candidate, onSelect, onOpen, onRemote, canControl, onToggle, onDocs }: { element: C4Element; box: Box; selected: boolean; target?: boolean; candidate?: boolean; onSelect?: Props["onSelect"]; onOpen?: Props["onOpen"];
-  onRemote?: Props["onRemote"]; canControl?: boolean; onToggle?: Props["onToggle"]; onDocs?: Props["onDocs"] }) {
+function ElementShape({ element, box, selected, target, candidate, onSelect, onOpen, onRemote, canControl, onToggle, onDocs, onApis }: { element: C4Element; box: Box; selected: boolean; target?: boolean; candidate?: boolean; onSelect?: Props["onSelect"]; onOpen?: Props["onOpen"];
+  onRemote?: Props["onRemote"]; canControl?: boolean; onToggle?: Props["onToggle"]; onDocs?: Props["onDocs"]; onApis?: Props["onApis"] }) {
   const place = element.kind === "place";
   const fill = fillOf(element);
   const text = element.external && element.kind === "container" ? "#0b1a14" : "#ffffff";
@@ -81,6 +82,11 @@ function ElementShape({ element, box, selected, target, candidate, onSelect, onO
       ? <Pill x={box.x + box.width - 34} y={box.y + 6} label="📄" hint={`Документація «${element.name.replace(/ ⊞$/, "")}»: відкрити`} onClick={() => onDocs(element.id)} />
       : <Pill x={box.x + 6} y={box.y + box.height - 26} label={`📄 Документація${element.docs > 1 ? ` (${element.docs})` : ""}`}
         hint={`Документація «${element.name}»: відкрити`} onClick={() => onDocs(element.id)} />) : null}
+    {/* 1.100.0: the APIs of the block (Swagger): documented methods, calls with the key of the secret store */}
+    {element.apis && onApis ? (element.kind === "node" || element.kind === "infra"
+      ? <Pill x={box.x + box.width - (element.docs && onDocs ? 92 : 58)} y={box.y + 6} label="{ } API" hint={`API «${element.name.replace(/ ⊞$/, "")}» (Swagger): відкрити`} onClick={() => onApis(element.id)} />
+      : <Pill x={box.x + 6 + (element.docs && onDocs ? (`📄 Документація${element.docs > 1 ? ` (${element.docs})` : ""}`).length * 6.4 + 20 : 0)} y={box.y + box.height - 26}
+        label={`{ } API${element.apis > 1 ? ` (${element.apis})` : ""}`} hint={`API «${element.name}» (Swagger): методи, виклик з ключем зі сховища секретів`} onClick={() => onApis(element.id)} />) : null}
     {place && <text x={box.x + box.width - 10} y={box.y + box.height - 10} textAnchor="end" fill="#d8f3ea" fontSize={11} fontWeight={600}>вкладений блок · відкрити ⤢</text>}
     {name.map((line, index) => <text key={`n${index}`} x={cx} y={top + 24 + index * 17} textAnchor="middle" fill={text} fontWeight={700} fontSize={14}>{line}</text>)}
     <text x={cx} y={top + 26 + name.length * 17} textAnchor="middle" fill={text} fontSize={11} opacity={0.85}>[{wrap(element.type, 40, 1)[0]}]</text>
@@ -145,7 +151,7 @@ function GroupShape({ group, box, selected, target, candidate, onSelect, onRemot
 }
 
 /** One C4 diagram of a contour: pan and zoom like a diagram editor, minimap, full screen, legend, SVG for the documentation. */
-export function C4Diagram({ view, selected, onSelect, aside, onOpen, onRemote, canControl, onToggle, tools, edit, onDocs }: Props) {
+export function C4Diagram({ view, selected, onSelect, aside, onOpen, onRemote, canControl, onToggle, tools, edit, onDocs, onApis }: Props) {
   const [direction, setDirection] = useState<"TB" | "LR">("TB");
   const [viewport, setViewport] = useState<Viewport>({ scale: 1, x: 0, y: 0 });
   const [windowSize, setWindowSize] = useState<Size>({ width: 800, height: 500 });
@@ -485,7 +491,7 @@ export function C4Diagram({ view, selected, onSelect, aside, onOpen, onRemote, c
       })}
       {view.elements.map((element) => {
         const box = placed.boxes.get(element.id);
-        return box ? <ElementShape key={element.id} element={element} box={box} selected={selected === element.id || connectFrom === element.id || multi.has(element.id)} target={dropTarget === element.id} candidate={dragging && candidates.has(element.id)} onSelect={pick} onOpen={onOpen} onRemote={onRemote} canControl={canControl} onToggle={onToggle} onDocs={onDocs} /> : null;
+        return box ? <ElementShape key={element.id} element={element} box={box} selected={selected === element.id || connectFrom === element.id || multi.has(element.id)} target={dropTarget === element.id} candidate={dragging && candidates.has(element.id)} onSelect={pick} onOpen={onOpen} onRemote={onRemote} canControl={canControl} onToggle={onToggle} onDocs={onDocs} onApis={onApis} /> : null;
       })}
       {handles}
     </g>

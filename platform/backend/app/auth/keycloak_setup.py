@@ -6,7 +6,9 @@ What an import cannot do without replacing all flows is done here through the ad
 
 - the second factor is required: new users must set up an authenticator app (required action CONFIGURE_TOTP by default),
   and after Google or Microsoft Keycloak asks for the code too (flow «aftertime post broker otp»);
-- a person without an Aftertime role gets «Перегляд» (the default roles of the realm);
+- 1.101.0: a person without an Aftertime role gets nothing (before - «Перегляд» by the default roles of the realm; the
+  people who had only it keep it as their own role); access - by an invitation or a role given in «Доступ»;
+- the roles made in «Доступ» get realm roles ``aftertime-<id>`` (``sync_roles``);
 - the sign-in pages look like Aftertime (1.64.0: login theme ``aftertime`` from ``platform/keycloak-themes``);
 - Google and Microsoft: the identity providers are created (switched off until their keys are in ``.env``:
   ``GOOGLE_CLIENT_ID/SECRET``, ``MICROSOFT_CLIENT_ID/SECRET``, ``MICROSOFT_TENANT``). Keys entered in the console of
@@ -24,7 +26,7 @@ from urllib.parse import quote
 
 import httpx
 
-from app.auth import oidc
+from app.auth import oidc, permissions
 
 log = logging.getLogger("aftertime.auth")
 POST_BROKER_FLOW = "aftertime post broker otp"
@@ -69,11 +71,127 @@ def _second_factor(admin: _Admin) -> None:
 
 
 def _default_viewer(admin: _Admin, realm: str) -> None:
+    """1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): no Aftertime role by default any more - an invited person with a
+    narrow role would otherwise see everything. Once, before the default is taken away, every person whose only
+    Aftertime role came from the default gets «Перегляд» as an own role (nobody loses what they had)."""
     default = admin.call("GET", f"/roles/default-roles-{realm}")
     composites = admin.call("GET", f"/roles-by-id/{default['id']}/composites")
-    if not any(role.get("name") == "aftertime-viewer" for role in composites):
-        viewer = admin.call("GET", "/roles/aftertime-viewer")
-        admin.call("POST", f"/roles-by-id/{default['id']}/composites", [viewer])
+    given = [role for role in composites if str(role.get("name", "")).startswith(permissions.ROLE_PREFIX)]
+    if not given:
+        return
+    viewer = admin.call("GET", "/roles/aftertime-viewer")
+    for user in users(admin, raw=True):
+        if not user["direct"] and not user["groups"]:
+            admin.call("POST", f"/users/{user['id']}/role-mappings/realm", [viewer])
+            log.info("Keycloak: %s зберігає «Перегляд» як власну роль", user["username"])
+    admin.call("DELETE", f"/roles-by-id/{default['id']}/composites", given)
+
+
+def admin_client() -> _Admin:
+    secret = os.environ.get("KEYCLOAK_SETUP_SECRET", "")
+    if not secret:
+        raise RuntimeError("немає KEYCLOAK_SETUP_SECRET у .env")
+    return _Admin(oidc.settings(), secret)
+
+
+def ensure_role(admin: _Admin, role: permissions.Role) -> None:
+    """1.101.0: the realm role of an Aftertime role (``aftertime-<id>``), its description - the title."""
+    name = permissions.ROLE_PREFIX + role.id
+    existing = admin.call("GET", f"/roles/{quote(name, safe='')}", ok=(200, 404))
+    description = f"Aftertime: {role.title}"
+    if existing is None:
+        admin.call("POST", "/roles", {"name": name, "description": description})
+    elif existing.get("description") != description and not role.system:
+        admin.call("PUT", f"/roles/{quote(name, safe='')}", {**existing, "description": description})
+
+
+def delete_role(admin: _Admin, role_id: str) -> None:
+    admin.call("DELETE", f"/roles/{quote(permissions.ROLE_PREFIX + role_id, safe='')}", ok=(204, 404))
+
+
+def sync_roles(admin: _Admin) -> None:
+    for role in permissions.all_roles().values():
+        ensure_role(admin, role)
+
+
+def _aftertime(roles: list[dict[str, Any]]) -> list[str]:
+    prefix = permissions.ROLE_PREFIX
+    return sorted({str(role.get("name"))[len(prefix):] for role in roles or [] if str(role.get("name", "")).startswith(prefix)})
+
+
+def users(admin: _Admin, raw: bool = False) -> list[dict[str, Any]]:
+    """People of the realm (not service accounts): own Aftertime roles, roles from groups, the effective ones."""
+    found = []
+    for user in admin.call("GET", "/users?max=1000&briefRepresentation=false") or []:
+        if user.get("serviceAccountClientId") or str(user.get("username", "")).startswith("service-account-"):
+            continue
+        direct = _aftertime(admin.call("GET", f"/users/{user['id']}/role-mappings/realm"))
+        groups = []
+        for group in admin.call("GET", f"/users/{user['id']}/groups") or []:
+            groups += _aftertime(admin.call("GET", f"/groups/{group['id']}/role-mappings/realm/composite"))
+        item = {"id": user["id"], "username": user.get("username", ""), "direct": direct, "groups": sorted(set(groups))}
+        if not raw:
+            effective = _aftertime(admin.call("GET", f"/users/{user['id']}/role-mappings/realm/composite"))
+            item.update(name=" ".join(part for part in (user.get("firstName"), user.get("lastName")) if part),
+                        email=user.get("email") or "", enabled=bool(user.get("enabled")), created=user.get("createdTimestamp"),
+                        effective=effective, totp=bool(user.get("totp")), actions=user.get("requiredActions") or [])
+        found.append(item)
+    return found
+
+
+def set_user_roles(admin: _Admin, user_id: str, wanted: list[str]) -> list[str]:
+    """Own Aftertime roles of a person become exactly ``wanted`` (roles from groups are not touched)."""
+    current = admin.call("GET", f"/users/{user_id}/role-mappings/realm") or []
+    prefix = permissions.ROLE_PREFIX
+    mine = [role for role in current if str(role.get("name", "")).startswith(prefix)]
+    remove = [role for role in mine if role["name"][len(prefix):] not in wanted]
+    have = {role["name"][len(prefix):] for role in mine}
+    add = [admin.call("GET", f"/roles/{quote(prefix + name, safe='')}") for name in wanted if name not in have]
+    if remove:
+        admin.call("DELETE", f"/users/{user_id}/role-mappings/realm", remove)
+    if add:
+        admin.call("POST", f"/users/{user_id}/role-mappings/realm", add)
+    return sorted(wanted)
+
+
+def user_state(admin: _Admin, user_id: str) -> dict[str, Any] | None:
+    """1.103.0: a person as Keycloak sees him now - switched on or off, the effective Aftertime roles; ``None`` - deleted."""
+    user = admin.call("GET", f"/users/{user_id}", ok=(200, 404))
+    if user is None:
+        return None
+    roles = _aftertime(admin.call("GET", f"/users/{user_id}/role-mappings/realm/composite"))
+    return {"enabled": bool(user.get("enabled")), "roles": [role for role in permissions.all_roles() if role in roles]}
+
+
+def set_enabled(admin: _Admin, user_id: str, enabled: bool) -> None:
+    admin.call("PUT", f"/users/{user_id}", {"enabled": enabled})
+
+
+class UserExists(Exception):
+    pass
+
+
+def create_user(admin: _Admin, *, username: str, name: str, email: str, password: str, roles: list[str]) -> str:
+    """1.101.0: an account of an invitation: the password given by the person (Keycloak keeps it, Aftertime does not),
+    the authenticator app at the first sign-in (CONFIGURE_TOTP), the roles of the invitation. Returns the id."""
+    first, _, last = name.strip().partition(" ")
+    body = {"username": username, "enabled": True, "firstName": first, "lastName": last.strip(), "emailVerified": False,
+            "requiredActions": ["CONFIGURE_TOTP"], "credentials": [{"type": "password", "value": password, "temporary": False}]}
+    if email:
+        body["email"] = email
+    response = httpx.post(admin.base + "/users", json=body, headers=admin.headers, timeout=10)
+    if response.status_code == 409:
+        raise UserExists(response.json().get("errorMessage", "") if response.content else "")
+    if response.status_code != 201:
+        detail = response.json().get("error_description") or response.json().get("errorMessage") if response.content else ""
+        raise RuntimeError(f"Keycloak не створив обліковий запис: {response.status_code} {detail or response.text[:200]}")
+    user_id = response.headers["location"].rstrip("/").rsplit("/", 1)[-1]
+    try:
+        set_user_roles(admin, user_id, roles)
+    except Exception:
+        admin.call("DELETE", f"/users/{user_id}", ok=(204, 404))
+        raise
+    return user_id
 
 
 def _login_theme(admin: _Admin, config: oidc.AuthSettings) -> str:
@@ -117,7 +235,14 @@ def ensure(config: oidc.AuthSettings | None = None) -> dict[str, Any]:
         raise RuntimeError("немає KEYCLOAK_SETUP_SECRET у .env")
     admin = _Admin(config, secret)
     _second_factor(admin)
-    _default_viewer(admin, config.realm)
+    sync_roles(admin)          # 1.101.0: the roles made in «Доступ»
+    try:
+        _default_viewer(admin, config.realm)
+    except RuntimeError as error:  # no rights on the users yet (manage-users): the rest of the sign-in still works
+        log.warning("Keycloak: типову роль не прибрано: %s", error)
+        STATE["users_problem"] = str(error)[:300]
+    else:
+        STATE["users_problem"] = ""
     try:
         STATE["login_theme"] = _login_theme(admin, config)
     except (httpx.HTTPError, RuntimeError) as error:  # the look of the sign-in must not stop the sign-in itself

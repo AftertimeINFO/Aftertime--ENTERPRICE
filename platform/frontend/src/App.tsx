@@ -27,12 +27,17 @@ import { ErrorBoundary } from "./ui";
 import { parseRoute, routeHash } from "./testsCatalog";
 
 // 1.99.0 (вимога користувача 04.12): «EDT» (модуль «EDT (веб)») - розділ верхнього меню поруч із «Розробка»
-type Mode = "architecture" | "process" | "tests" | "results" | "prep" | "api" | "contours" | "pipelines" | "dev" | "edt";
-const MODE_TITLE: Record<Mode, string> = { architecture: "Архітектура", process: "Процес BPMN", tests: "Тести", results: "Результати", prep: "Підготовка", api: "API-тести", contours: "Контури", pipelines: "Пайплайни", dev: "Розробка", edt: "EDT" };
-const MODES: Mode[] = ["architecture", "process", "tests", "results", "prep", "api", "contours", "pipelines", "dev", "edt"];
+// 1.101.0 (AftertimeINFO/Aftertime--ENTERPRICE#3): «Доступ» - roles, invitations, people (an administrator of the stand)
+type Mode = "architecture" | "process" | "tests" | "results" | "prep" | "api" | "contours" | "pipelines" | "dev" | "edt" | "access";
+const MODE_TITLE: Record<Mode, string> = { architecture: "Архітектура", process: "Процес BPMN", tests: "Тести", results: "Результати", prep: "Підготовка", api: "API-тести", contours: "Контури", pipelines: "Пайплайни", dev: "Розробка", edt: "EDT", access: "Доступ" };
+const MODES: Mode[] = ["architecture", "process", "tests", "results", "prep", "api", "contours", "pipelines", "dev", "edt", "access"];
+// the order in which a person without the first sections lands on a section of the menu
+const MENU_ORDER: Mode[] = ["architecture", "tests", "results", "api", "contours", "pipelines", "prep", "dev", "edt", "access"];
 import { type EventProgram } from "./eventDesigner";
 import { DEFAULT_SCENARIO_ID } from "./startup";
 import { UserMenu } from "./auth/UserMenu";
+import { AccessView } from "./auth/AccessView";
+import { MODE_SECTION, canSee, endPreview, isStandAdmin, useAuthStatus } from "./auth/access";
 import { StandPrepView } from "./StandPrepView";
 import { ApiTestsView } from "./ApiTestsView";
 import { EnvironmentsView } from "./EnvironmentsView";
@@ -140,6 +145,9 @@ function EventConnectionNode({ data, selected }: any) {
 const nodeTypes = { lab: GraphNode, workflow: BpmnNode, eventTrigger: EventTriggerNode, eventAction: EventActionNode, eventConnection: EventConnectionNode };
 
 export default function App() {
+  // 1.101.0: the sections the person may see (the menu hides the others, a hidden section is never opened)
+  const authStatus = useAuthStatus();
+  const shows = (item: Mode) => item === "access" ? isStandAdmin(authStatus) && authStatus?.mode !== "off" : canSee(authStatus, MODE_SECTION[item]);
   const [w, setW] = useState<Workspace | null>(null),
     [projectId, setProjectId] = useState(""),
     [reportLaunchId, setReportLaunchId] = useState<string | null>(null),
@@ -374,6 +382,12 @@ export default function App() {
     setTestId(options.id ?? null);
     setSectionTab(options.tab ?? null);
   };
+  useEffect(() => {
+    // 1.101.0: a section the roles do not give (a link, a stored hash) - the first section that they give
+    if (authStatus === undefined || shows(mode)) return;
+    const first = MENU_ORDER.find(shows);
+    if (first) go(first);
+  }, [authStatus, mode]);  // eslint-disable-line react-hooks/exhaustive-deps
   // A test, a process or a replay opens in a tab of its own next to the section (env_ai_dev#8).
   const [appTabs, setAppTabs] = useState<{ tabs: AppTab[]; active: string }>(loadTabs);
   useEffect(() => saveTabs(appTabs.tabs, appTabs.active), [appTabs]);
@@ -477,11 +491,16 @@ export default function App() {
     return replayNonces.get(key) as number;
   };
   // a tab with a page of its own (a test, a process, an agent); a section's tab shows the main page
-  const activeTab = appTabs.tabs.find((item) => item.key === appTabs.active && item.kind !== "section") || null;
+  // 1.101.0: tabs of sections the roles do not give are not shown (stored tabs of another person, the test connection)
+  const tabShown = (tab: AppTab) => tab.kind === "section" ? (MODES.includes(tab.mode as Mode) ? shows(tab.mode as Mode) : true)
+    : tab.kind === "agent" || tab.kind === "agent-new" ? shows("dev") : shows("tests");
+  const shownTabs = appTabs.tabs.filter(tabShown);
+  const activeTab = shownTabs.find((item) => item.key === appTabs.active && item.kind !== "section") || null;
   const testing = mode === "tests" || mode === "results" || mode === "prep" || mode === "api" || mode === "contours" || mode === "pipelines";
   // 1.9.0: the section «Розробка» (plugins) is a full page too, without the model and contour controls
   const devMode = mode === "dev" || mode === "edt";
-  const fullPage = mode === "architecture" || testing || devMode;  // 1.98.0: «Архітектура» is a page of its own
+  const accessMode = mode === "access";
+  const fullPage = mode === "architecture" || testing || devMode || accessMode;  // 1.98.0: «Архітектура» is a page of its own
   const currentPack = selectablePacks(packs).find((pack) => pack.id === packId);
   const processOnly = !!currentPack && !hasSystemModel(currentPack);
   useEffect(() => {
@@ -515,7 +534,7 @@ export default function App() {
   if (!w)
     return <div className="loading">MODEL LAB · завантаження… {error}</div>;
   return (
-    <main className={`app-shell ${testing || processOnly || devMode ? "reports-shell" : ""} with-app-tabs ${activeTab ? "on-tab-page" : ""}`}>
+    <main className={`app-shell ${testing || processOnly || devMode || accessMode ? "reports-shell" : ""} with-app-tabs ${activeTab ? "on-tab-page" : ""}`}>
       <UpdateNotice />
       <header className="topbar">
         <div className="brand">
@@ -526,9 +545,9 @@ export default function App() {
           </span>
         </div>
         <div className="title">
-          <small>{activeTab ? "ВКЛАДКА" : mode === "edt" ? "КОНФІГУРАЦІЯ 1С" : devMode ? "ІНТЕРФЕЙС РОЗРОБНИКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : mode === "architecture" ? "ВИМОГИ · ФУНКЦІЇ · ПРОЦЕСИ" : "ПРОЦЕС BPMN 2.0"}</small>
+          <small>{activeTab ? "ВКЛАДКА" : accessMode ? "РОЛІ · ЗАПРОШЕННЯ · КОРИСТУВАЧІ" : mode === "edt" ? "КОНФІГУРАЦІЯ 1С" : devMode ? "ІНТЕРФЕЙС РОЗРОБНИКА" : testing ? "НАСКРІЗНЕ ТЕСТУВАННЯ" : mode === "architecture" ? "ВИМОГИ · ФУНКЦІЇ · ПРОЦЕСИ" : "ПРОЦЕС BPMN 2.0"}</small>
           <b>
-            {activeTab ? activeTab.title : mode === "edt" ? "EDT" : devMode ? "Розробка" : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "api" ? "API-тести" : mode === "contours" ? "Контури" : mode === "pipelines" ? "Пайплайни CI/CD" : mode === "process"
+            {activeTab ? activeTab.title : accessMode ? "Доступ" : mode === "edt" ? "EDT" : devMode ? "Розробка" : mode === "tests" ? "Тести" : mode === "results" ? "Результати" : mode === "prep" ? "Підготовка стенда" : mode === "api" ? "API-тести" : mode === "contours" ? "Контури" : mode === "pipelines" ? "Пайплайни CI/CD" : mode === "process"
               ? workflow?.version?.name || "Процес"
               : "Архітектура"}
           </b>
@@ -540,7 +559,7 @@ export default function App() {
             {!environments.length && <option value="">Контурів немає</option>}
             {environments.map((item) => <option value={item.id} key={item.id}>Контур: {item.title}</option>)}
           </select>}
-          <select aria-label="Пакет моделі" className="pack-picker" value={currentPack?.id || ""} onChange={(event) => {
+          {(shows("tests") || shows("architecture")) && <select aria-label="Пакет моделі" className="pack-picker" value={currentPack?.id || ""} onChange={(event) => {
             const next = packs.find((pack) => pack.id === event.target.value);
             setPackId(event.target.value);
             storePack(event.target.value);
@@ -549,11 +568,11 @@ export default function App() {
           }}>
             <option value="">Усі пакети</option>
             {selectablePacks(packs).map((pack) => <option value={pack.id} key={pack.id}>{pack.title}</option>)}
-          </select>
+          </select>}
         </div>
         <div className="mode-switch" onClickCapture={() => activateTab(MAIN_TAB)}>
           {/* 1.98.0: «Архітектура» instead of «BPMN 2.0»; «Модель», «Події», «Учасники та процеси» were removed with the energy system */}
-          <button
+          {shows("architecture") && <button
             className={mode === "architecture" || mode === "process" ? "active" : ""}
             onClick={() => {
               setMode("architecture");
@@ -561,14 +580,14 @@ export default function App() {
             }}
           >
             Архітектура
-          </button>
-          <button
+          </button>}
+          {shows("tests") && <button
             className={mode === "tests" ? "active" : ""}
             onClick={() => go("tests")}
           >
             Тести
-          </button>
-          <button
+          </button>}
+          {shows("results") && <button
             className={mode === "results" ? "active" : ""}
             onClick={() => {
               setReportLaunchId(null);
@@ -576,49 +595,49 @@ export default function App() {
             }}
           >
             Результати
-          </button>
-          <button
+          </button>}
+          {shows("api") && <button
             className={mode === "api" ? "active" : ""}
             title="API-тести за шаблонами на обраному контурі, без відео"
             onClick={() => go("api")}
           >
             API-тести
-          </button>
-          <button
+          </button>}
+          {shows("contours") && <button
             className={mode === "contours" ? "active" : ""}
             title="Контури: модель C4, вузли й адреси, точки входу http/https, секрети"
             onClick={() => go("contours")}
           >
             Контури
-          </button>
-          <button
+          </button>}
+          {shows("pipelines") && <button
             className={mode === "pipelines" ? "active" : ""}
             title="Пайплайни CI/CD: схема, події, локальний запуск без GitLab, прогони GitLab"
             onClick={() => go("pipelines")}
           >
             Пайплайни
-          </button>
-          <button
+          </button>}
+          {shows("prep") && <button
             className={mode === "prep" ? "active" : ""}
             title="Що стенд робить перед тестами: кроки, їх порядок і файли"
             onClick={() => go("prep", { id: testId })}
           >
             Підготовка
-          </button>
-          <button
+          </button>}
+          {shows("dev") && <button
             className={mode === "dev" ? "active" : ""}
             title="Інтерфейс розробника: задачі Bitrix24 за типами, час за днями, плагіни"
             onClick={() => go("dev")}
           >
             Розробка
-          </button>
-          <button
+          </button>}
+          {shows("edt") && <button
             className={mode === "edt" ? "active" : ""}
             title="EDT (веб): навігатор конфігурації, редактор BSL і форм, помилки, зміни git, оновлення бази"
             onClick={() => go("edt")}
           >
             EDT
-          </button>
+          </button>}
         </div>
         {/* 1.62.1: an empty status and version («— v—») are not shown */}
         <div className="version" hidden={testing || devMode || mode !== "process" || !workflow?.version?.version}>
@@ -628,6 +647,11 @@ export default function App() {
         {/* 1.62.1: the user's menu - in the top right corner */}
         <UserMenu />
       </header>
+      {/* 1.101.0: the test connection of an administrator - Aftertime with the roles of an invitation, read only */}
+      {authStatus?.user?.preview && <div className="preview-banner" role="status">
+        Тестове підключення: ви бачите Aftertime так, як побачить запрошений ({authStatus.user.preview.note || "без примітки"}); лише перегляд.
+        <button onClick={endPreview}>Завершити тестове підключення</button>
+      </div>}
       {error && (
         <div className="error">
           {error}
@@ -635,8 +659,8 @@ export default function App() {
         </div>
       )}
       {/* The bar stays even with the section alone: the tabs never vanish from under the person (env_ai_dev#24). */}
-      <AppTabsBar tabs={appTabs.tabs} active={appTabs.active} onActivate={activateTab} onClose={closeTab} onMove={moveTab} />
-      {appTabs.tabs.map((tab) => tab.kind === "section" ? null : <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
+      <AppTabsBar tabs={shownTabs} active={appTabs.active} onActivate={activateTab} onClose={closeTab} onMove={moveTab} />
+      {shownTabs.map((tab) => tab.kind === "section" ? null : <section key={tab.key} className="app-tab-page" hidden={tab.key !== appTabs.active} role="tabpanel" aria-label={tab.title}>
         <ErrorBoundary key={tab.key}>{tab.kind === "agent"
           ? <AgentSessionTab sessionId={tab.sessionId} onError={setError} onTitle={(title) => renameTab(tab.key, title)} onMark={(mark) => markTab(tab.key, mark)}
               onOpenTab={openPluginTab} />
@@ -657,6 +681,7 @@ export default function App() {
       <div className="main-tab-page" hidden={!!activeTab}>
       <section className={`workbench ${fullPage ? "participant-workbench" : ""} ${processOnly && mode === "process" ? "process-only" : ""}`}>
         {mode === "dev" ? <ErrorBoundary key="dev"><DevSection onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
+        : mode === "access" ? <ErrorBoundary key="access"><AccessView onError={setError} /></ErrorBoundary>
         : mode === "edt" ? <ErrorBoundary key="edt"><PluginPage pluginId="edt" viewId="workbench" onError={setError} onOpenTab={openPluginTab} /></ErrorBoundary>
         : mode === "api" ? <ErrorBoundary key="api"><ApiTestsView environment={environmentId} onOpenTest={openTestTab} onError={setError} /></ErrorBoundary>
         : mode === "pipelines" ? <ErrorBoundary key="pipelines"><PipelinesView onError={setError} /></ErrorBoundary>

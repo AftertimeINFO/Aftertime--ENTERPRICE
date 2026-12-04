@@ -75,6 +75,13 @@ def end(db: Session, value: str) -> AuthSession | None:
     return row
 
 
+def end_subject(db: Session, subject: str) -> int:
+    """1.103.0: ends every session of a person (roles changed, the account switched off) - the next request asks to sign in."""
+    count = db.execute(delete(AuthSession).where(AuthSession.subject == subject)).rowcount
+    db.commit()
+    return count
+
+
 def active(db: Session) -> list[dict[str, Any]]:
     rows = db.scalars(select(AuthSession).where(AuthSession.expires_at >= datetime.now(UTC)).order_by(AuthSession.seen_at.desc()))
     return [{"username": row.username, "name": row.name, "roles": row.roles, "provider": row.provider, "client": row.client,

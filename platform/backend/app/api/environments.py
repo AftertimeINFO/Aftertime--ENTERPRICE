@@ -136,6 +136,12 @@ def _save_environment(db: Session, row: LabEnvironment | None, environment_id: s
     problems = api_runner.validate_model(model) + modules.validate(model)  # 1.55.0: modules of the contour
     problems += permissions.validate_model(model)  # 1.56.0: who may do what in the contour
     problems += _unknown_access_secrets(db, model)
+    from app.api import block_apis
+
+    problems += block_apis.problems(model)  # 1.100.0: API (Swagger) of blocks
+    from app.api import issued_access
+
+    problems += issued_access.problems(model)  # 1.104.0: access we issued
     problems += _layout_problems(model)  # 1.78.0: blocks moved by hand on the diagram  # 1.70.1: a password typed instead of a secret name is never saved
     if problems:
         raise HTTPException(400, {"errors": problems})
@@ -362,6 +368,33 @@ def list_secrets(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
                         used.setdefault(str(value), []).append(where)
                     else:
                         own.setdefault(f"param.{environment.id}.{item.get('id')}.{param['key']}", []).append(where)
+        # 1.100.0: keys of the APIs (Swagger) of blocks - a shared secret by name or the API's own `api.<contour>.<block>.<id>`
+        from app.api.block_apis import COLLECTIONS as _API_COLLECTIONS, apis_of
+
+        for collection in _API_COLLECTIONS:
+            for item in (environment.model or {}).get(collection) or []:
+                if not isinstance(item, dict):
+                    continue
+                for api in apis_of(item):
+                    auth = api.get("auth") if isinstance(api.get("auth"), dict) else {}
+                    if (auth.get("type") or "none") == "none":
+                        continue
+                    where = f"{environment.id}: {item.get('name') or item.get('id')} · API {api.get('title') or api.get('id')}"
+                    if auth.get("secret"):
+                        used.setdefault(str(auth["secret"]), []).append(where)
+                    else:
+                        own.setdefault(f"api.{environment.id}.{item.get('id')}.{api.get('id')}", []).append(where)
+        # 1.104.0: access we issued to others - a shared secret by name or the block's own `issued.<contour>.<block>.<id>`
+        from app.api.issued_access import issued_of, secret_name as _issued_name
+
+        for collection in _API_COLLECTIONS:
+            for item in (environment.model or {}).get(collection) or []:
+                if not isinstance(item, dict):
+                    continue
+                for entry in issued_of(item):
+                    name, own_secret = _issued_name(environment.id, str(item.get("id")), entry)
+                    where = f"{environment.id}: видано нами → {item.get('name') or item.get('id')} · {entry.get('title') or entry.get('id')}"
+                    (own if own_secret else used).setdefault(name, []).append(where)
     rows = {row.name: row for row in db.scalars(select(LabSecret))}
     for name, places in own.items():
         if name in rows:

@@ -113,7 +113,7 @@
       "username": "service-account-aftertime-setup",
       "enabled": true,
       "serviceAccountClientId": "aftertime-setup",
-      "clientRoles": {"realm-management": ["manage-realm", "manage-identity-providers", "view-realm", "view-identity-providers"]}
+      "clientRoles": {"realm-management": ["manage-realm", "manage-identity-providers", "view-realm", "view-identity-providers", "manage-users", "view-users", "query-users"]}
     },
     {"username": "service-account-aftertime-bridge", "enabled": true, "serviceAccountClientId": "aftertime-bridge", "realmRoles": ["aftertime-developer"]},
     {"username": "service-account-aftertime-runner", "enabled": true, "serviceAccountClientId": "aftertime-runner", "realmRoles": ["aftertime-developer"]},
