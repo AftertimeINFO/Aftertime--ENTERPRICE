@@ -703,56 +703,168 @@
    "id": "rmop",
    "title": "Робоче місце оператора прокату",
    "source": "DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Forms.ФормаВыдачиВПрокат",
+   "layout": {
+    "commandBarLocation": "None",
+    "group": "Vertical",
+    "enabled": "true"
+   },
    "children": [
     {
      "name": "ФормаКоманднаяПанель",
-     "visible": false,
      "kind": "commandBar",
+     "type": "AutoCommandBar",
+     "layout": {
+      "horizontalAlign": "Left"
+     },
      "_mark": "base"
     },
     {
      "name": "ГруппаПанелей",
-     "title": "Группа панелей",
      "kind": "group",
+     "type": "UsualGroup",
+     "title": "Группа панелей",
+     "titles": {
+      "uk": "Группа панелей"
+     },
      "grouping": "alwaysHorizontal",
+     "layout": {
+      "enabled": "true",
+      "type": "UsualGroup",
+      "group": "AlwaysHorizontal",
+      "behavior": "Auto",
+      "representation": "WeakSeparation",
+      "showLeftMargin": "true",
+      "united": "true",
+      "throughAlign": "Auto"
+     },
      "children": [
       {
        "name": "ОперационнаяПанель",
-       "title": "Операционная панель",
        "kind": "group",
+       "type": "UsualGroup",
+       "title": "Операционная панель",
+       "titles": {
+        "uk": "Операционная панель"
+       },
        "grouping": "vertical",
+       "layout": {
+        "enabled": "true",
+        "width": 120,
+        "horizontalStretch": true,
+        "groupHorizontalAlign": "Left",
+        "type": "UsualGroup",
+        "group": "Vertical",
+        "behavior": "Auto",
+        "representation": "WeakSeparation",
+        "showLeftMargin": "true",
+        "united": "true",
+        "throughAlign": "Auto"
+       },
        "children": [
         {
          "name": "ГруппаРабочая",
-         "title": "Группа рабочая",
          "kind": "group",
+         "type": "UsualGroup",
+         "title": "Группа рабочая",
+         "titles": {
+          "uk": "Группа рабочая"
+         },
          "grouping": "alwaysHorizontal",
+         "layout": {
+          "enabled": "true",
+          "horizontalStretch": true,
+          "type": "UsualGroup",
+          "group": "AlwaysHorizontal",
+          "behavior": "Auto",
+          "representation": "WeakSeparation",
+          "showLeftMargin": "true",
+          "united": "true",
+          "throughAlign": "Auto"
+         },
          "children": [
           {
            "name": "Кнопки",
-           "title": "Кнопки",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Кнопки",
+           "titles": {
+            "uk": "Кнопки"
+           },
            "grouping": "alwaysHorizontal",
+           "layout": {
+            "enabled": "true",
+            "groupHorizontalAlign": "Left",
+            "type": "UsualGroup",
+            "group": "AlwaysHorizontal",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "ВыдачаВПрокат",
              "kind": "button",
-             "command": "Команда_ВыдачаВПрокат",
+             "type": "UsualButton",
              "title": "Видача у прокат",
+             "titles": {
+              "ru": "Выдача в прокат",
+              "uk": "Видача у прокат"
+             },
+             "command": "Команда_ВыдачаВПрокат",
+             "layout": {
+              "enabled": "false",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 20,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true,
+              "backColor": "#ccffcc"
+             },
              "_mark": "base"
             },
             {
              "name": "ВозвратИзПроката",
              "kind": "button",
-             "command": "Команда_ВозвратИзПроката",
+             "type": "UsualButton",
              "title": "Повернення з прокату",
+             "titles": {
+              "ru": "Возврат из проката",
+              "uk": "Повернення з прокату"
+             },
+             "command": "Команда_ВозвратИзПроката",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 20,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "КомандаДашборд",
              "kind": "button",
-             "command": "КомандаДашборд",
+             "type": "UsualButton",
              "title": "Дашборд",
+             "titles": {
+              "ru": "Дашборд",
+              "uk": "Дашборд"
+             },
+             "command": "КомандаДашборд",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 20,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true
+             },
              "_mark": "base"
             },
             {
@@ -774,13 +886,34 @@
                }
               ]
              },
-             "_mark": "added"
+             "_mark": "added",
+             "layout": {
+              "height": 2,
+              "horizontalStretch": true,
+              "width": 20,
+              "representation": "Auto",
+              "inherited": "ВыдачаВПрокат"
+             }
             },
             {
              "name": "Команда_Переклейка",
              "kind": "button",
-             "command": "Команда_Переклейка",
+             "type": "UsualButton",
              "title": "Переклейка",
+             "titles": {
+              "ru": "Переклейка",
+              "uk": "Переклейка"
+             },
+             "command": "Команда_Переклейка",
+             "layout": {
+              "enabled": "false",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 20,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true
+             },
              "_mark": "base"
             }
            ],
@@ -788,22 +921,62 @@
           },
           {
            "name": "Команды",
-           "title": "Команды",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Команды",
+           "titles": {
+            "uk": "Команды"
+           },
            "grouping": "vertical",
+           "layout": {
+            "enabled": "true",
+            "width": 5,
+            "groupHorizontalAlign": "Center",
+            "type": "UsualGroup",
+            "group": "Vertical",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "ТоварыПоискБаркоду",
              "kind": "button",
-             "command": "ПоискПоБаркоду",
+             "type": "UsualButton",
              "title": "Поиск по баркоду",
+             "titles": {
+              "ru": "Поиск по баркоду",
+              "uk": "Поиск по баркоду"
+             },
+             "command": "ПоискПоБаркоду",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Picture",
+              "autoMaxWidth": "true",
+              "picture": "CommonPicture.ПодключаемоеОборудованиеСканерШтрихкода16"
+             },
              "_mark": "base"
             },
             {
              "name": "Настройки",
              "kind": "button",
-             "command": "Настройки",
+             "type": "UsualButton",
              "title": "Налаштування",
+             "titles": {
+              "ru": "Настройки",
+              "uk": "Налаштування"
+             },
+             "command": "Настройки",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Picture",
+              "autoMaxWidth": "true",
+              "picture": "CommonPicture.Администрирование48ЗарплатаКадры"
+             },
              "_mark": "base"
             }
            ],
@@ -811,31 +984,103 @@
           },
           {
            "name": "Информация",
-           "title": "Информация",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Информация",
+           "titles": {
+            "uk": "Информация"
+           },
            "grouping": "alwaysHorizontal",
+           "layout": {
+            "enabled": "true",
+            "width": 20,
+            "groupHorizontalAlign": "Right",
+            "type": "UsualGroup",
+            "group": "AlwaysHorizontal",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "ГрДанных1",
-             "title": "Гр данных1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр данных1",
+             "titles": {
+              "uk": "Гр данных1"
+             },
              "grouping": "vertical",
+             "layout": {
+              "enabled": "true",
+              "width": 10,
+              "groupHorizontalAlign": "Left",
+              "type": "UsualGroup",
+              "group": "Vertical",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "СкладВыдачи",
-               "dataPath": "СкладВыдачи",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Склад выдачи",
+               "titles": {
+                "uk": "Склад выдачи"
+               },
+               "dataPath": "СкладВыдачи",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dropListButton": "false",
+                "choiceButton": "false",
+                "clearButton": "false",
+                "spinButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base",
                "value": "Прокат №01-3"
               },
               {
                "name": "РабочееМесто",
-               "dataPath": "РабочееМесто",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Рабочее место",
+               "titles": {
+                "uk": "Рабочее место"
+               },
+               "dataPath": "РабочееМесто",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dropListButton": "false",
+                "choiceButton": "false",
+                "clearButton": "false",
+                "spinButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base",
                "value": "Стійка 2"
               }
@@ -844,24 +1089,80 @@
             },
             {
              "name": "ГрДанных2",
-             "title": "Гр данных2",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр данных2",
+             "titles": {
+              "uk": "Гр данных2"
+             },
              "grouping": "vertical",
+             "layout": {
+              "enabled": "true",
+              "width": 10,
+              "groupHorizontalAlign": "Right",
+              "type": "UsualGroup",
+              "group": "Vertical",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "РабочийСтолОператора",
-               "dataPath": "РабочийСтолОператора",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Рабочий стол оператора",
+               "titles": {
+                "uk": "Рабочий стол оператора"
+               },
+               "dataPath": "РабочийСтолОператора",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dropListButton": "false",
+                "choiceButton": "false",
+                "clearButton": "false",
+                "spinButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base"
               },
               {
                "name": "ОператорРабочегоСтола",
-               "dataPath": "ТекущийОператор",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Текущий оператор",
+               "titles": {
+                "uk": "Текущий оператор"
+               },
+               "dataPath": "ТекущийОператор",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dropListButton": "false",
+                "choiceButton": "false",
+                "clearButton": "false",
+                "spinButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base"
               }
              ],
@@ -872,23 +1173,64 @@
           },
           {
            "name": "грОпераций",
-           "title": "Гр операций",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Гр операций",
+           "titles": {
+            "uk": "Гр операций"
+           },
            "grouping": "alwaysHorizontal",
+           "layout": {
+            "enabled": "true",
+            "type": "UsualGroup",
+            "group": "AlwaysHorizontal",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "СобратьЗаказ",
-             "visible": false,
              "kind": "button",
-             "command": "СобратьЗаказ",
+             "type": "UsualButton",
              "title": "Собрать заказ",
+             "titles": {
+              "uk": "Собрать заказ"
+             },
+             "visible": false,
+             "command": "СобратьЗаказ",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 15,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "groupHorizontalAlign": "Left"
+             },
              "_mark": "base"
             },
             {
              "name": "ВыбратьЗаказ",
              "kind": "button",
-             "command": "ВыбратьЗаказ",
+             "type": "UsualButton",
              "title": "Обрати замовлення",
+             "titles": {
+              "ru": "Выбрать заказ",
+              "uk": "Обрати замовлення"
+             },
+             "command": "ВыбратьЗаказ",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "width": 15,
+              "autoMaxWidth": "true",
+              "height": 2,
+              "groupHorizontalAlign": "Right"
+             },
              "_mark": "base"
             }
            ],
@@ -899,44 +1241,134 @@
         },
         {
          "name": "ГрСтолов",
-         "title": "Гр столов",
          "kind": "group",
+         "type": "UsualGroup",
+         "title": "Гр столов",
+         "titles": {
+          "uk": "Гр столов"
+         },
          "grouping": "alwaysHorizontal",
+         "layout": {
+          "enabled": "true",
+          "width": 120,
+          "type": "UsualGroup",
+          "group": "AlwaysHorizontal",
+          "behavior": "Auto",
+          "representation": "WeakSeparation",
+          "showLeftMargin": "true",
+          "united": "true",
+          "throughAlign": "Auto"
+         },
          "children": [
           {
            "name": "Стол1",
-           "title": "Стол1",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Стол1",
+           "titles": {
+            "ru": "Стол1",
+            "uk": "Стол1"
+           },
            "grouping": "vertical",
+           "layout": {
+            "enabled": "true",
+            "width": 30,
+            "type": "UsualGroup",
+            "group": "Vertical",
+            "verticalSpacing": "None",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "МоментВыдачи_Стол1",
-             "visible": false,
-             "dataPath": "МоментВыдачи_Стол1",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Момент выдачи стол1",
+             "titles": {
+              "uk": "Момент выдачи стол1"
+             },
+             "visible": false,
+             "dataPath": "МоментВыдачи_Стол1",
+             "layout": {
+              "enabled": "false",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dataChars": 7,
+              "fieldButtons": 2,
+              "defStretch": false
+             },
              "_mark": "base"
             },
             {
              "name": "ЗаказСнаряжения_Стол1",
-             "dataPath": "ЗаказСнаряжения_Стол1",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
+             "title": "ЗаказСнаряжения_Стол1",
+             "titles": {
+              "ru": "ЗаказСнаряжения_Стол1"
+             },
+             "dataPath": "ЗаказСнаряжения_Стол1",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dropListButton": "false",
+              "choiceButton": "false",
+              "openButton": "false",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base",
              "value": "Замовлення 000154 від 01.12.2026"
             },
             {
              "name": "грКнопки1",
-             "title": "Гр кнопки1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр кнопки1",
+             "titles": {
+              "uk": "Гр кнопки1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ИзменитьУслугу1",
-               "title": "Змінити послугу",
                "kind": "button",
+               "type": "UsualButton",
+               "title": "Змінити послугу",
+               "titles": {
+                "ru": "Изменить услугу",
+                "uk": "Змінити послугу"
+               },
                "command": "ИзменитьУслугу1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               }
              ],
@@ -944,23 +1376,66 @@
             },
             {
              "name": "ГрКонтрагент_Стол1",
-             "title": "Гр контрагент стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр контрагент стол1",
+             "titles": {
+              "uk": "Гр контрагент стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Контрагент_Стол1",
-               "dataPath": "Контрагент_Стол1",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
+               "title": "Контрагент_Стол1",
+               "titles": {
+                "ru": "Контрагент_Стол1"
+               },
+               "dataPath": "Контрагент_Стол1",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "dropListButton": "false",
+                "choiceButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base",
                "value": "Іваненко Іван"
               },
               {
                "name": "Телефон_Стол1",
-               "title": "Телефон стол 1",
                "kind": "decoration",
                "decoration": "label",
+               "type": "Label",
+               "title": "Телефон стол 1",
+               "titles": {
+                "uk": "Телефон стол 1",
+                "ru": "Телефон стол 1"
+               },
+               "layout": {
+                "enabled": "true",
+                "type": "Label",
+                "autoMaxWidth": "true",
+                "horizontalAlign": "Left"
+               },
                "_mark": "base"
               }
              ],
@@ -968,42 +1443,123 @@
             },
             {
              "name": "Склад_Стол1",
-             "dataPath": "Склад_Стол1",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Склад стол1",
+             "titles": {
+              "uk": "Склад стол1"
+             },
+             "dataPath": "Склад_Стол1",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "readOnly": "true",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dropListButton": "false",
+              "choiceButton": "false",
+              "openButton": "false",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "Биометрия1",
-             "title": "Биометрия1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Биометрия1",
+             "titles": {
+              "uk": "Биометрия1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "false",
+              "readOnly": "true",
+              "horizontalStretch": true,
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Био_Вес_Стол1",
-               "dataPath": "Био_Вес_Стол1",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Вес_Стол1",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 80
               },
               {
                "name": "Био_Рост_Стол1",
-               "dataPath": "Био_Рост_Стол1",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Рост_Стол1",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 178
               },
               {
                "name": "Био_Обувь_Стол1",
-               "dataPath": "Био_Обувь_Стол1",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био обувь стол1",
+               "titles": {
+                "uk": "Био обувь стол1"
+               },
+               "dataPath": "Био_Обувь_Стол1",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "choiceButton": "false",
+                "spinButton": "false",
+                "dataChars": 4,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 27.5
               }
@@ -1012,22 +1568,61 @@
             },
             {
              "name": "Активация1",
-             "title": "Активация1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Активация1",
+             "titles": {
+              "uk": "Активация1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "АктивироватьСтол4",
                "kind": "button",
-               "command": "АктивироватьСтол1",
+               "type": "UsualButton",
                "title": "Активувати стіл 1",
+               "titles": {
+                "ru": "Активировать стол 1",
+                "uk": "Активувати стіл 1"
+               },
+               "command": "АктивироватьСтол1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
                "name": "УказатьЯчейку1",
                "kind": "button",
+               "type": "UsualButton",
+               "title": "\n",
+               "titles": {
+                "ru": "\n"
+               },
                "command": "УказатьЯчейку1",
-               "title": "Указать ячейку1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
@@ -1049,7 +1644,13 @@
                  }
                 ]
                },
-               "_mark": "added"
+               "_mark": "added",
+               "layout": {
+                "height": 2,
+                "horizontalStretch": true,
+                "representation": "Auto",
+                "inherited": "АктивироватьСтол4"
+               }
               }
              ],
              "_mark": "base"
@@ -1057,13 +1658,38 @@
             {
              "name": "Горизонт11",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд11",
-               "title": "Горизон команд11",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд11",
+               "titles": {
+                "uk": "Горизон команд11"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1071,15 +1697,43 @@
             },
             {
              "name": "Горизонт21",
-             "title": "Горизонт21",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт21",
+             "titles": {
+              "uk": "Горизонт21"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд21",
-               "title": "Горизон команд",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд",
+               "titles": {
+                "uk": "Горизон команд"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1088,12 +1742,34 @@
             {
              "name": "Горизонт31",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд31",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1102,12 +1778,34 @@
             {
              "name": "Горизонт41",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд41",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1115,15 +1813,43 @@
             },
             {
              "name": "Горизонт51",
-             "title": "Горизонт51",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт51",
+             "titles": {
+              "uk": "Горизонт51"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд51",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1131,15 +1857,43 @@
             },
             {
              "name": "Горизонт61",
-             "title": "Горизонт61",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт61",
+             "titles": {
+              "uk": "Горизонт61"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд61",
-               "title": "Горизон команд61",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд61",
+               "titles": {
+                "uk": "Горизон команд61"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1147,15 +1901,43 @@
             },
             {
              "name": "Горизонт71",
-             "title": "Горизонт71",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт71",
+             "titles": {
+              "uk": "Горизонт71"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд71",
-               "title": "Горизон команд71",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд71",
+               "titles": {
+                "uk": "Горизон команд71"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1163,15 +1945,43 @@
             },
             {
              "name": "Горизонт81",
-             "title": "Горизонт81",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт81",
+             "titles": {
+              "uk": "Горизонт81"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд81",
-               "title": "Горизон команд81",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд81",
+               "titles": {
+                "uk": "Горизон команд81"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1179,29 +1989,84 @@
             },
             {
              "name": "Команды_Стол1",
-             "title": "Команды стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Команды стол1",
+             "titles": {
+              "uk": "Команды стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ПечатьНакладной1",
                "kind": "button",
-               "command": "ПечатьНакладной1",
+               "type": "UsualButton",
                "title": "Надрукувати",
+               "titles": {
+                "ru": "Напечатать",
+                "uk": "Надрукувати"
+               },
+               "command": "ПечатьНакладной1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true,
+                "picture": "CommonPicture.ПодключаемоеОборудованиеПринтерЧеков16"
+               },
                "_mark": "base"
               },
               {
                "name": "Оплатить1",
-               "title": "Сплатити",
                "kind": "button",
+               "type": "UsualButton",
+               "title": "Сплатити",
+               "titles": {
+                "ru": "Оплатить",
+                "uk": "Сплатити"
+               },
                "command": "Оплатить1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true,
+                "picture": "CommonPicture.РазделФинансы16"
+               },
                "_mark": "base"
               },
               {
                "name": "ЗакрытьНакладную1",
                "kind": "button",
-               "command": "ЗакрытьНакладную1",
+               "type": "UsualButton",
                "title": "Зачинити",
+               "titles": {
+                "ru": "Закрыть",
+                "uk": "Зачинити"
+               },
+               "command": "ЗакрытьНакладную1",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               }
              ],
@@ -1212,53 +2077,152 @@
           },
           {
            "name": "Стол2",
-           "title": "Стол 2",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Стол 2",
+           "titles": {
+            "ru": "Стол 2",
+            "uk": "Стол 2"
+           },
            "grouping": "vertical",
+           "layout": {
+            "enabled": "true",
+            "width": 30,
+            "type": "UsualGroup",
+            "group": "Vertical",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "МоментВыдачи_Стол2",
-             "visible": false,
-             "dataPath": "МоментВыдачи_Стол2",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Момент выдачи стол1",
+             "titles": {
+              "uk": "Момент выдачи стол1"
+             },
+             "visible": false,
+             "dataPath": "МоментВыдачи_Стол2",
+             "layout": {
+              "enabled": "false",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dataChars": 7,
+              "fieldButtons": 2,
+              "defStretch": false
+             },
              "_mark": "base"
             },
             {
              "name": "ЗаказСнаряжения_Стол2",
-             "dataPath": "ЗаказСнаряжения_Стол2",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
+             "title": "ЗаказСнаряжения_Стол2",
+             "titles": {
+              "ru": "ЗаказСнаряжения_Стол2"
+             },
+             "dataPath": "ЗаказСнаряжения_Стол2",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base",
              "value": "Замовлення 000154 від 01.12.2026"
             },
             {
              "name": "ИзменитьУслугу2",
              "kind": "button",
-             "command": "ИзменитьУслугу2",
+             "type": "UsualButton",
              "title": "Изменить услугу2",
+             "titles": {
+              "ru": "Изменить услугу2",
+              "uk": "Изменить услугу2"
+             },
+             "command": "ИзменитьУслугу2",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "ГрКонтрагент_Стол2",
-             "title": "Гр контрагент стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр контрагент стол1",
+             "titles": {
+              "uk": "Гр контрагент стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Контрагент_Стол2",
-               "dataPath": "Контрагент_Стол2",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
+               "title": "\n",
+               "titles": {
+                "uk": "\n"
+               },
+               "dataPath": "Контрагент_Стол2",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "dropListButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base",
                "value": "Олена Ковальчук"
               },
               {
                "name": "Телефон_Стол2",
-               "title": "Телефон стол 2",
                "kind": "decoration",
                "decoration": "label",
+               "type": "Label",
+               "title": "Телефон стол 2",
+               "titles": {
+                "uk": "Телефон стол 2",
+                "ru": "Телефон стол 2"
+               },
+               "layout": {
+                "enabled": "true",
+                "type": "Label",
+                "autoMaxWidth": "true",
+                "horizontalAlign": "Left"
+               },
                "_mark": "base"
               }
              ],
@@ -1266,42 +2230,123 @@
             },
             {
              "name": "Склад_Стол2",
-             "dataPath": "Склад_Стол2",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Склад стол1",
+             "titles": {
+              "uk": "Склад стол1"
+             },
+             "dataPath": "Склад_Стол2",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "readOnly": "true",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dropListButton": "false",
+              "choiceButton": "false",
+              "openButton": "false",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "Биометрия2",
-             "title": "Биометрия1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Биометрия1",
+             "titles": {
+              "uk": "Биометрия1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "false",
+              "readOnly": "true",
+              "horizontalStretch": true,
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Био_Вес_Стол2",
-               "dataPath": "Био_Вес_Стол2",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Вес_Стол2",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 56
               },
               {
                "name": "Био_Рост_Стол2",
-               "dataPath": "Био_Рост_Стол2",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Рост_Стол2",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 166
               },
               {
                "name": "Био_Обувь_Стол2",
-               "dataPath": "Био_Обувь_Стол2",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био обувь стол1",
+               "titles": {
+                "uk": "Био обувь стол1"
+               },
+               "dataPath": "Био_Обувь_Стол2",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "choiceButton": "false",
+                "spinButton": "false",
+                "dataChars": 4,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base",
                "value": 24
               }
@@ -1310,22 +2355,61 @@
             },
             {
              "name": "Активировать2",
-             "title": "Активировать2",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Активировать2",
+             "titles": {
+              "uk": "Активировать2"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "АктивироватьСтол2",
                "kind": "button",
-               "command": "АктивироватьСтол2",
+               "type": "UsualButton",
                "title": "Активувати стіл 2",
+               "titles": {
+                "ru": "Активировать стол 2",
+                "uk": "Активувати стіл 2"
+               },
+               "command": "АктивироватьСтол2",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
                "name": "УказатьЯчейку2",
                "kind": "button",
-               "command": "УказатьЯчейку2",
+               "type": "UsualButton",
                "title": "Указать ячейку1",
+               "titles": {
+                "uk": "Указать ячейку1"
+               },
+               "command": "УказатьЯчейку2",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
@@ -1347,7 +2431,13 @@
                  }
                 ]
                },
-               "_mark": "added"
+               "_mark": "added",
+               "layout": {
+                "height": 2,
+                "horizontalStretch": true,
+                "representation": "Auto",
+                "inherited": "АктивироватьСтол2"
+               }
               }
              ],
              "_mark": "base"
@@ -1355,13 +2445,38 @@
             {
              "name": "Горизонт12",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд12",
-               "title": "Горизон команд11",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд11",
+               "titles": {
+                "uk": "Горизон команд11"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1369,15 +2484,43 @@
             },
             {
              "name": "Горизонт22",
-             "title": "Горизонт21",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт21",
+             "titles": {
+              "uk": "Горизонт21"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд22",
-               "title": "Горизон команд",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд",
+               "titles": {
+                "uk": "Горизон команд"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1386,12 +2529,34 @@
             {
              "name": "Горизонт32",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд32",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1400,12 +2565,34 @@
             {
              "name": "Горизонт42",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд42",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1414,13 +2601,38 @@
             {
              "name": "Горизонт52",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд52",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1428,15 +2640,43 @@
             },
             {
              "name": "Горизонт62",
-             "title": "Горизонт62",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт62",
+             "titles": {
+              "uk": "Горизонт62"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд62",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1444,15 +2684,43 @@
             },
             {
              "name": "Горизонт72",
-             "title": "Горизонт62",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт62",
+             "titles": {
+              "uk": "Горизонт62"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд72",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1460,15 +2728,43 @@
             },
             {
              "name": "Горизонт82",
-             "title": "Горизонт82",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт82",
+             "titles": {
+              "uk": "Горизонт82"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд82",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1476,29 +2772,84 @@
             },
             {
              "name": "Команды_Стол2",
-             "title": "Команды стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Команды стол1",
+             "titles": {
+              "uk": "Команды стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ПечатьНакладной2",
                "kind": "button",
-               "command": "ПечатьНакладной2",
+               "type": "UsualButton",
                "title": "Надрукувати",
+               "titles": {
+                "ru": "Напечатать",
+                "uk": "Надрукувати"
+               },
+               "command": "ПечатьНакладной2",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true,
+                "picture": "CommonPicture.ПодключаемоеОборудованиеПринтерЧеков16"
+               },
                "_mark": "base"
               },
               {
                "name": "Оплатить2",
                "kind": "button",
-               "command": "Оплатить2",
+               "type": "UsualButton",
                "title": "Сплатити",
+               "titles": {
+                "ru": "Оплатить",
+                "uk": "Сплатити"
+               },
+               "command": "Оплатить2",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true,
+                "picture": "CommonPicture.РазделФинансы16"
+               },
                "_mark": "base"
               },
               {
                "name": "ЗакрытьНакладную2",
                "kind": "button",
-               "command": "ЗакрытьНакладную2",
+               "type": "UsualButton",
                "title": "Зачинити",
+               "titles": {
+                "ru": "Закрыть",
+                "uk": "Зачинити"
+               },
+               "command": "ЗакрытьНакладную2",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               }
              ],
@@ -1509,53 +2860,152 @@
           },
           {
            "name": "Стол3",
-           "title": "Стол 3",
            "kind": "group",
+           "type": "UsualGroup",
+           "title": "Стол 3",
+           "titles": {
+            "ru": "Стол 3",
+            "uk": "Стол 3"
+           },
            "grouping": "vertical",
+           "layout": {
+            "enabled": "true",
+            "width": 30,
+            "type": "UsualGroup",
+            "group": "Vertical",
+            "behavior": "Auto",
+            "representation": "WeakSeparation",
+            "showLeftMargin": "true",
+            "united": "true",
+            "throughAlign": "Auto"
+           },
            "children": [
             {
              "name": "МоментВыдачи_Стол3",
-             "visible": false,
-             "dataPath": "МоментВыдачи_Стол3",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Момент выдачи стол1",
+             "titles": {
+              "uk": "Момент выдачи стол1"
+             },
+             "visible": false,
+             "dataPath": "МоментВыдачи_Стол3",
+             "layout": {
+              "enabled": "false",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dataChars": 7,
+              "fieldButtons": 2,
+              "defStretch": false
+             },
              "_mark": "base"
             },
             {
              "name": "ЗаказСнаряжения_Стол3",
-             "dataPath": "ЗаказСнаряжения_Стол3",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
+             "title": "ЗаказСнаряжения_Стол3",
+             "titles": {
+              "ru": "ЗаказСнаряжения_Стол3"
+             },
+             "dataPath": "ЗаказСнаряжения_Стол3",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base",
              "value": "Замовлення 000154 від 01.12.2026"
             },
             {
              "name": "ИзменитьУслугу3",
              "kind": "button",
-             "command": "ИзменитьУслугу3",
+             "type": "UsualButton",
              "title": "Изменить услугу3",
+             "titles": {
+              "ru": "Изменить услугу3",
+              "uk": "Изменить услугу3"
+             },
+             "command": "ИзменитьУслугу3",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualButton",
+              "representation": "Auto",
+              "autoMaxWidth": "true",
+              "height": 2,
+              "horizontalStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "ГрКонтрагент_Стол3",
-             "title": "Гр контрагент стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Гр контрагент стол1",
+             "titles": {
+              "uk": "Гр контрагент стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Контрагент_Стол3",
-               "dataPath": "Контрагент_Стол3",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
+               "title": "Контрагент_Стол3",
+               "titles": {
+                "ru": "Контрагент_Стол3"
+               },
+               "dataPath": "Контрагент_Стол3",
+               "layout": {
+                "enabled": "false",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "dropListButton": "false",
+                "openButton": "false",
+                "dataChars": 15,
+                "fieldButtons": 2,
+                "defStretch": true
+               },
                "_mark": "base",
                "value": "Петро Мельник"
               },
               {
                "name": "Телефон_Стол3",
-               "title": "Телефон стол 3",
                "kind": "decoration",
                "decoration": "label",
+               "type": "Label",
+               "title": "Телефон стол 3",
+               "titles": {
+                "uk": "Телефон стол 3",
+                "ru": "Телефон стол 3"
+               },
+               "layout": {
+                "enabled": "true",
+                "type": "Label",
+                "autoMaxWidth": "true",
+                "horizontalAlign": "Left"
+               },
                "_mark": "base"
               }
              ],
@@ -1563,40 +3013,121 @@
             },
             {
              "name": "Склад_Стол3",
-             "dataPath": "Склад_Стол3",
              "kind": "field",
              "field": "input",
+             "type": "InputField",
              "title": "Склад стол1",
+             "titles": {
+              "uk": "Склад стол1"
+             },
+             "dataPath": "Склад_Стол3",
+             "layout": {
+              "enabled": "false",
+              "titleLocation": "None",
+              "type": "InputField",
+              "readOnly": "true",
+              "showInHeader": "true",
+              "autoMaxWidth": "true",
+              "dropListButton": "false",
+              "choiceButton": "false",
+              "openButton": "false",
+              "dataChars": 15,
+              "fieldButtons": 2,
+              "defStretch": true
+             },
              "_mark": "base"
             },
             {
              "name": "Биометрия3",
-             "title": "Биометрия1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Биометрия1",
+             "titles": {
+              "uk": "Биометрия1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "false",
+              "readOnly": "true",
+              "horizontalStretch": true,
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "Био_Вес_Стол3",
-               "dataPath": "Био_Вес_Стол3",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Вес_Стол3",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base"
               },
               {
                "name": "Био_Рост_Стол3",
-               "dataPath": "Био_Рост_Стол3",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био вес стол1",
+               "titles": {
+                "uk": "Био вес стол1"
+               },
+               "dataPath": "Био_Рост_Стол3",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "dataChars": 3,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base"
               },
               {
                "name": "Био_Обувь_Стол3",
-               "dataPath": "Био_Обувь_Стол3",
                "kind": "field",
                "field": "input",
+               "type": "InputField",
                "title": "Био обувь стол1",
+               "titles": {
+                "uk": "Био обувь стол1"
+               },
+               "dataPath": "Био_Обувь_Стол3",
+               "layout": {
+                "enabled": "true",
+                "titleLocation": "None",
+                "type": "InputField",
+                "showInHeader": "true",
+                "autoMaxWidth": "true",
+                "horizontalStretch": true,
+                "choiceButton": "false",
+                "spinButton": "false",
+                "dataChars": 4,
+                "fieldButtons": 1,
+                "defStretch": false
+               },
                "_mark": "base"
               }
              ],
@@ -1604,22 +3135,61 @@
             },
             {
              "name": "Активировать3",
-             "title": "Активировать3",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Активировать3",
+             "titles": {
+              "uk": "Активировать3"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "АктивироватьСтол3",
                "kind": "button",
-               "command": "АктивироватьСтол3",
+               "type": "UsualButton",
                "title": "Активувати стіл 3",
+               "titles": {
+                "ru": "Активировать стол 3",
+                "uk": "Активувати стіл 3"
+               },
+               "command": "АктивироватьСтол3",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
                "name": "УказатьЯчейку3",
                "kind": "button",
-               "command": "УказатьЯчейку3",
+               "type": "UsualButton",
                "title": "Указать ячейку1",
+               "titles": {
+                "uk": "Указать ячейку1"
+               },
+               "command": "УказатьЯчейку3",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "Auto",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               },
               {
@@ -1641,7 +3211,13 @@
                  }
                 ]
                },
-               "_mark": "added"
+               "_mark": "added",
+               "layout": {
+                "height": 2,
+                "horizontalStretch": true,
+                "representation": "Auto",
+                "inherited": "АктивироватьСтол3"
+               }
               }
              ],
              "_mark": "base"
@@ -1649,13 +3225,38 @@
             {
              "name": "Горизонт13",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд13",
-               "title": "Горизон команд11",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд11",
+               "titles": {
+                "uk": "Горизон команд11"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1663,15 +3264,43 @@
             },
             {
              "name": "Горизонт23",
-             "title": "Горизонт21",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт21",
+             "titles": {
+              "uk": "Горизонт21"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд23",
-               "title": "Горизон команд",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд",
+               "titles": {
+                "uk": "Горизон команд"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1680,12 +3309,34 @@
             {
              "name": "Горизонт33",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд33",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1694,12 +3345,34 @@
             {
              "name": "Горизонт43",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд43",
                "kind": "group",
+               "type": "UsualGroup",
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1708,13 +3381,38 @@
             {
              "name": "Горизонт53",
              "kind": "group",
+             "type": "UsualGroup",
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд53",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1722,15 +3420,43 @@
             },
             {
              "name": "Горизонт63",
-             "title": "Горизонт63",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт63",
+             "titles": {
+              "uk": "Горизонт63"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд63",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1738,15 +3464,43 @@
             },
             {
              "name": "Горизонт73",
-             "title": "Горизонт73",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт73",
+             "titles": {
+              "uk": "Горизонт73"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд73",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1754,15 +3508,43 @@
             },
             {
              "name": "Горизонт83",
-             "title": "Горизонт83",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Горизонт83",
+             "titles": {
+              "uk": "Горизонт83"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ГоризонКоманд83",
-               "title": "Горизон команд51",
                "kind": "group",
+               "type": "UsualGroup",
+               "title": "Горизон команд51",
+               "titles": {
+                "uk": "Горизон команд51"
+               },
                "grouping": "alwaysHorizontal",
+               "layout": {
+                "enabled": "true",
+                "height": 1,
+                "type": "UsualGroup",
+                "group": "AlwaysHorizontal",
+                "behavior": "Auto",
+                "representation": "WeakSeparation",
+                "showLeftMargin": "true",
+                "united": "true",
+                "throughAlign": "Auto"
+               },
                "_mark": "base"
               }
              ],
@@ -1770,29 +3552,83 @@
             },
             {
              "name": "Команды_Стол3",
-             "title": "Команды стол1",
              "kind": "group",
+             "type": "UsualGroup",
+             "title": "Команды стол1",
+             "titles": {
+              "uk": "Команды стол1"
+             },
              "grouping": "alwaysHorizontal",
+             "layout": {
+              "enabled": "true",
+              "type": "UsualGroup",
+              "group": "AlwaysHorizontal",
+              "behavior": "Auto",
+              "representation": "WeakSeparation",
+              "showLeftMargin": "true",
+              "united": "true",
+              "throughAlign": "Auto"
+             },
              "children": [
               {
                "name": "ПечатьНакладной3",
                "kind": "button",
-               "command": "ПечатьНакладной3",
+               "type": "UsualButton",
                "title": "Надрукувати",
+               "titles": {
+                "ru": "Напечатать",
+                "uk": "Надрукувати"
+               },
+               "command": "ПечатьНакладной3",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true,
+                "picture": "CommonPicture.ПодключаемоеОборудованиеПринтерЧеков16"
+               },
                "_mark": "base"
               },
               {
                "name": "Оплатить3",
                "kind": "button",
-               "command": "Оплатить3",
+               "type": "UsualButton",
                "title": "Сплатити",
+               "titles": {
+                "ru": "Оплатить",
+                "uk": "Сплатити"
+               },
+               "command": "Оплатить3",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "picture": "CommonPicture.РазделФинансы16"
+               },
                "_mark": "base"
               },
               {
                "name": "ЗакрытьНакладную3",
                "kind": "button",
-               "command": "ЗакрытьНакладную3",
+               "type": "UsualButton",
                "title": "Зачинити",
+               "titles": {
+                "ru": "Закрыть",
+                "uk": "Зачинити"
+               },
+               "command": "ЗакрытьНакладную3",
+               "layout": {
+                "enabled": "true",
+                "type": "UsualButton",
+                "representation": "PictureAndText",
+                "autoMaxWidth": "true",
+                "height": 2,
+                "horizontalStretch": true
+               },
                "_mark": "base"
               }
              ],
@@ -1816,6 +3652,9 @@
    "id": "sklad",
    "title": "= state.mode == 'order' ? 'Склад - під замовлення № ' + data.order : 'Склад - весь склад'",
    "source": null,
+   "layout": {
+    "group": "Vertical"
+   },
    "children": [
     {
      "name": "Верх",

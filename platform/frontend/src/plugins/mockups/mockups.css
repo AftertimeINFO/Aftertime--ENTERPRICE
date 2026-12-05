@@ -244,3 +244,19 @@
   background: #fff; color: #222; }  /* 1.40.0: the dark input style of Aftertime made the number invisible */
 .mf-dialog-error { color: #c62828; font-size: 12px; }
 .mf-dialog-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+/* mockups 0.7.0 (Aftertime 1.107.0): the form is drawn by FormCanvas of the core (fp-*, the layouter of EDT); the live leaves */
+.mf-host { min-width: 0; }
+.mf-host .fp-caption.mf-caption { cursor: default; font-size: 18px; color: #333; }
+.mf-host .mf-message { margin: 6px 12px 0; }
+.mf-host .fp-input.mf-input-live { display: flex; align-items: center; }
+.mf-host .fp-input .mf-input-text { flex: 1; min-width: 0; padding: 0 4px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mf-host .fp-input.ro { background: #fafafa; }
+.mf-host .fp-el.disabled .fp-input { color: #8c8c8c; border-color: #dcdcdc; }
+.mf-host .fp-button .mf-badge { margin-left: 4px; }
+.mf-host .mf-check { color: #333 !important; }
+.mf-host .mk-chip { position: absolute; top: -6px; right: -6px; z-index: 2; margin: 0; }
+.mf-host .fp-tab .mk-chip { position: static; }
+.mf-host .mf-table-wrap { border: 0; }
+.mf-host .fp-tab.st-green { background: #d9f2d0; } .mf-host .fp-tab.st-yellow { background: #fff1b3; }
+.mf-host .fp-tab.st-red { background: #ffd6d2; color: #a21b12; } .mf-host .fp-tab.st-gray { background: #ececec; color: #757575; }
+.task-mockups .fp-window { transform-origin: top left; }

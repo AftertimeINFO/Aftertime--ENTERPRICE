@@ -1,0 +1,782 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mdclass:DataProcessor xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:core="http://g5.1c.ru/v8/dt/mcore" xmlns:mdclass="http://g5.1c.ru/v8/dt/metadata/mdclass" uuid="ff2fb97f-6a62-47e2-aa5d-da1065d76d56">
+  <producedTypes>
+    <objectType typeId="baf39ad8-74e2-44d9-89e9-6231d3dab5d1" valueTypeId="3ab9fa5a-fa1a-4dbc-b152-b2f55f5f0621"/>
+    <managerType typeId="fac40646-4fe9-4ee4-b09a-58b66c47af9f" valueTypeId="610de214-9514-4995-bcb4-a9d8b6b8822f"/>
+  </producedTypes>
+  <name>РабочееМестоОператораПрокатаГорнолыжногоСнаряжения</name>
+  <synonym>
+    <key>ru</key>
+    <value>Рабочее место оператора проката горнолыжного снаряжения</value>
+  </synonym>
+  <synonym>
+    <key>uk</key>
+    <value>Робоче місце оператора прокату гірськолижного спорядження</value>
+  </synonym>
+  <useStandardCommands>true</useStandardCommands>
+  <defaultForm>DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Form.ФормаВыдачиВПрокат</defaultForm>
+  <attributes uuid="aa0f4ef4-117f-47e6-a1b5-f58e3e7a6fab">
+    <name>Максимальный_УИ_Стола</name>
+    <synonym>
+      <key>uk</key>
+      <value>Максимальный у и стола</value>
+    </synonym>
+    <type>
+      <types>Number</types>
+      <numberQualifiers>
+        <precision>10</precision>
+      </numberQualifiers>
+    </type>
+    <minValue xsi:type="core:UndefinedValue"/>
+    <maxValue xsi:type="core:UndefinedValue"/>
+  </attributes>
+  <tabularSections uuid="30cb2d4a-8842-42f2-818a-18cc123a11ea">
+    <producedTypes>
+      <objectType typeId="9ef7b84a-f95b-48f1-b6c0-a7e94cf73b96" valueTypeId="02f7b0e9-1a95-4408-ad04-0e47a7f3957e"/>
+      <rowType typeId="ab9c10f2-874b-4b39-be87-a033450ad684" valueTypeId="af8dea4c-cb3b-418e-82a0-8b75198edc44"/>
+    </producedTypes>
+    <name>СписокСтоловВозврата</name>
+    <synonym>
+      <key>uk</key>
+      <value>Список столов возврата</value>
+    </synonym>
+    <attributes uuid="3c3b0e96-2978-431f-a190-e7d3c59d613b">
+      <name>УИ_Стола</name>
+      <synonym>
+        <key>uk</key>
+        <value>У и стола</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="9ff78509-4463-4f7d-b0a6-2995bafe51c0">
+      <name>КлючРабочегоСтола</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ рабочего стола</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="84979e53-30e3-40e9-b9d3-3ff0dd863b29">
+      <name>ЗаказСнаряжения</name>
+      <synonym>
+        <key>uk</key>
+        <value>Заказ снаряжения</value>
+      </synonym>
+      <type>
+        <types>DocumentRef.ЗаказСнаряжения</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="7ce52dc8-4381-4413-8c78-f79c5e86f463">
+      <name>Контрагент</name>
+      <synonym>
+        <key>uk</key>
+        <value>Контрагент</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Контрагенты</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="41c06bfe-5730-4342-9fd8-887e151245bd">
+      <name>ДокументВозврата</name>
+      <synonym>
+        <key>uk</key>
+        <value>Документ возврата</value>
+      </synonym>
+      <type>
+        <types>DocumentRef.ВозвратИзПроката</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="3a2dc4ff-f964-4069-bd2b-36fb44d119ec">
+      <name>СкладВыдачи</name>
+      <synonym>
+        <key>uk</key>
+        <value>Склад выдачи</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Склады</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+  </tabularSections>
+  <tabularSections uuid="fc5b4a2e-e705-4e72-aafa-b4c39ba499d6">
+    <producedTypes>
+      <objectType typeId="14a032dc-c18c-4ccc-bf65-7dfb7a369c6e" valueTypeId="9f5fa006-8091-4599-93b7-77406c55bd45"/>
+      <rowType typeId="617907cb-85f0-4309-af13-ee35e50ee7f7" valueTypeId="0f948ad4-ed48-4a14-bc0d-dab65ea93556"/>
+    </producedTypes>
+    <name>СписокСнаряженияСтоловВозврата</name>
+    <synonym>
+      <key>uk</key>
+      <value>Список снаряжения столов возврата</value>
+    </synonym>
+    <attributes uuid="aa169f63-5908-4a07-a7ec-fa1693c8acf3">
+      <name>КлючСтола</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ стола</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="34c6c179-8cb1-4574-bef3-157f2c76f168">
+      <name>КлючСнаряжения</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ снаряжения</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="e8b4e82f-5a1c-400e-9d62-b46abd316169">
+      <name>Номенклатура</name>
+      <synonym>
+        <key>uk</key>
+        <value>Номенклатура</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Номенклатура</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="57f829cc-55c0-422c-938c-4a5250cb967d">
+      <name>Характеристика</name>
+      <synonym>
+        <key>uk</key>
+        <value>Характеристика</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.ХарактеристикиНоменклатуры</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="4b42b0b6-8533-426c-8338-8b9db03ffab1">
+      <name>Серия</name>
+      <synonym>
+        <key>uk</key>
+        <value>Серия</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.СерииНоменклатуры</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="95a7755e-8445-416c-92c7-047ac5c2ce90">
+      <name>НомерСерии</name>
+      <synonym>
+        <key>uk</key>
+        <value>Номер серии</value>
+      </synonym>
+      <type>
+        <types>String</types>
+        <stringQualifiers>
+          <length>22</length>
+        </stringQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:StringValue"/>
+    </attributes>
+    <attributes uuid="aa7301fc-e1fe-4fe1-a9f7-d73fdf7a1ce2">
+      <name>СкладВозврата</name>
+      <synonym>
+        <key>uk</key>
+        <value>Склад возврата</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Склады</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="f37dce94-f531-4c37-b6f8-543706a02fec">
+      <name>Принято</name>
+      <synonym>
+        <key>uk</key>
+        <value>Принято</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="a8f0fcca-7119-4a24-bf02-6c1c0839e746">
+      <name>Переклейка</name>
+      <synonym>
+        <key>uk</key>
+        <value>Переклейка</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="7b177e2d-d237-48a4-9f0e-c1a91c4d958b">
+      <name>УслугаВыдачи</name>
+      <synonym>
+        <key>ru</key>
+        <value>Услуга выдачи</value>
+      </synonym>
+      <synonym>
+        <key>uk</key>
+        <value>Услуга выдачи</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Номенклатура</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="b857d5ae-b8ed-4e20-9812-622fb7b86266">
+      <name>УслугаВыдачиОсновная</name>
+      <synonym>
+        <key>ru</key>
+        <value>Услуга выдачи основная</value>
+      </synonym>
+      <synonym>
+        <key>uk</key>
+        <value>Услуга выдачи основная</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+  </tabularSections>
+  <tabularSections uuid="cf34f88d-97c3-459d-8d97-a06fa69c5225">
+    <producedTypes>
+      <objectType typeId="7ad5ee75-5353-49b0-a735-a8885c8dbdb8" valueTypeId="d49e8284-9ab3-4c3f-bf9c-0fa71b934467"/>
+      <rowType typeId="b48bddbb-70b0-42cf-ba12-efe81f795833" valueTypeId="6f89ae3b-0ee2-4254-a0cd-373f759b0601"/>
+    </producedTypes>
+    <name>СписокСтоловВыдачи</name>
+    <synonym>
+      <key>uk</key>
+      <value>Список столов выдачи</value>
+    </synonym>
+    <standardAttributes>
+      <dataHistory>Use</dataHistory>
+      <name>LineNumber</name>
+      <fillValue xsi:type="core:UndefinedValue"/>
+      <fullTextSearch>Use</fullTextSearch>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+    </standardAttributes>
+    <attributes uuid="bd36f886-69e3-48d0-bd91-2352c3328868">
+      <name>КлючРабочегоСтола</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ рабочего стола</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+  </tabularSections>
+  <tabularSections uuid="2a5f2c44-dee0-40f9-8877-91937015ba53">
+    <producedTypes>
+      <objectType typeId="4a2ff1f7-8a68-4e18-a5b5-8be364f771da" valueTypeId="ea003064-9b88-4623-839f-f4c058ea40a6"/>
+      <rowType typeId="0964acee-b86b-464d-8ff1-c71d325da936" valueTypeId="e4513114-455e-4735-aafd-0e0b447a8abb"/>
+    </producedTypes>
+    <name>СписокСнаряженияСтоловВыдачи</name>
+    <synonym>
+      <key>uk</key>
+      <value>Список снаряжения столов выдачи</value>
+    </synonym>
+    <standardAttributes>
+      <dataHistory>Use</dataHistory>
+      <name>LineNumber</name>
+      <fillValue xsi:type="core:UndefinedValue"/>
+      <fullTextSearch>Use</fullTextSearch>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+    </standardAttributes>
+    <attributes uuid="21c1eb2f-75b8-41dd-b697-16d60b2383d1">
+      <name>КлючСтола</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ столу</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Ключ стола</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="2eda7375-cce2-4a6a-bf8b-80142bfd455a">
+      <name>КлючСнаряжения</name>
+      <synonym>
+        <key>uk</key>
+        <value>Ключ спорядження</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Ключ снаряжения</value>
+      </synonym>
+      <type>
+        <types>Number</types>
+        <numberQualifiers>
+          <precision>10</precision>
+        </numberQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="de2e30c8-4498-4505-8f88-6d4d286bee2d">
+      <name>Номенклатура</name>
+      <synonym>
+        <key>uk</key>
+        <value>Номенклатура</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Номенклатура</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Номенклатура</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="7ec22ec8-5015-4a8a-b6dd-c9f7c10df620">
+      <name>Характеристика</name>
+      <synonym>
+        <key>uk</key>
+        <value>Характеристика</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Характеристика</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.ХарактеристикиНоменклатуры</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="62d8dedf-f2e2-4096-9b40-1dbc447e3d9f">
+      <name>Серия</name>
+      <synonym>
+        <key>uk</key>
+        <value>Серія</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Серия</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.СерииНоменклатуры</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="686d292a-cd1b-4ac7-9db6-da481ca04669">
+      <name>НомерСерии</name>
+      <synonym>
+        <key>uk</key>
+        <value>Номер серії</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Номер серии</value>
+      </synonym>
+      <type>
+        <types>String</types>
+        <stringQualifiers>
+          <length>22</length>
+        </stringQualifiers>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:StringValue"/>
+    </attributes>
+    <attributes uuid="263b02af-bd5a-4a2d-9fe1-1020944d3026">
+      <name>СкладВозврата</name>
+      <synonym>
+        <key>uk</key>
+        <value>Склад повернення</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Склад возврата</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Склады</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="277ef654-82d7-412a-85e0-5efdf92aeee8">
+      <name>Принято</name>
+      <synonym>
+        <key>uk</key>
+        <value>Прийнято</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Принято</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="6df4714e-97b4-4b6e-9cda-fd4782d045bc">
+      <name>Переклейка</name>
+      <synonym>
+        <key>uk</key>
+        <value>Переклейка</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Переклейка</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="4c1fd28c-fa18-4a40-9cf1-0eaf1c40195d">
+      <name>УслугаВыдачи</name>
+      <synonym>
+        <key>ru</key>
+        <value>Услуга выдачи</value>
+      </synonym>
+      <synonym>
+        <key>uk</key>
+        <value>Послуга видачі</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Номенклатура</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="86907aad-be0f-4162-b26d-39ccb048c3c6">
+      <name>УслугаВыдачиОсновная</name>
+      <synonym>
+        <key>ru</key>
+        <value>Услуга выдачи основная</value>
+      </synonym>
+      <synonym>
+        <key>uk</key>
+        <value>Послуга видачі основна</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="631e468c-29c9-4113-97af-a375c4b62047">
+      <name>ВидНоменклатуры</name>
+      <synonym>
+        <key>uk</key>
+        <value>Вид номенклатури</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Вид номенклатуры</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.ВидыНоменклатуры</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="f43ca67b-3ff6-40dc-88be-d7daf13877a3">
+      <name>УсловиеКачество</name>
+      <synonym>
+        <key>uk</key>
+        <value>Умова якість</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Условие качество</value>
+      </synonym>
+      <type>
+        <types>EnumRef.ГрадацииКачества</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="2114dfb7-fb39-46d3-b38b-a3e7581578c2">
+      <name>УсловиеСвойство</name>
+      <synonym>
+        <key>uk</key>
+        <value>Умова властивість</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Условие свойство</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.ЗначенияСвойствОбъектов</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="f79d63fe-2787-4804-8cd8-5b7e94eabe68">
+      <name>ЭтоОстаток</name>
+      <synonym>
+        <key>uk</key>
+        <value>Це залишок</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Это остаток</value>
+      </synonym>
+      <type>
+        <types>Boolean</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="fef5128d-fe92-4634-aa97-eb1b07bc0a17">
+      <name>НоменклатураЗаказа</name>
+      <synonym>
+        <key>uk</key>
+        <value>Номенклатура замовлення</value>
+      </synonym>
+      <synonym>
+        <key>ru</key>
+        <value>Номенклатура заказа</value>
+      </synonym>
+      <type>
+        <types>CatalogRef.Номенклатура</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+    <attributes uuid="fbc5227d-b323-4e0b-a0ef-7d325595abcf">
+      <name>УсловиеКатегория</name>
+      <synonym>
+        <key>ru</key>
+        <value>Условие категория</value>
+      </synonym>
+      <synonym>
+        <key>uk</key>
+        <value>Умова категорія</value>
+      </synonym>
+      <type>
+        <types>EnumRef.КатегорияСнаряжения</types>
+      </type>
+      <minValue xsi:type="core:UndefinedValue"/>
+      <maxValue xsi:type="core:UndefinedValue"/>
+      <fillValue xsi:type="core:UndefinedValue"/>
+    </attributes>
+  </tabularSections>
+  <forms uuid="f7f107aa-73ca-445f-8e60-97fa365651b3">
+    <name>ФормаДиагностикиРезерва</name>
+    <synonym>
+      <key>ru</key>
+      <value>Діагностика резерву (QR)</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="4fdaaab0-83e9-4d4b-8e53-27be3d3b5301">
+    <name>ФормаВыдачиВПрокат</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма выдачи в прокат</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма выдачи в прокат</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="8fbd2b28-9278-4964-b815-45c0f98a329a">
+    <name>ФормаВозвратИзПроката</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма возврат из проката</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма возврат из проката</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="070557ae-5e35-4f68-9d42-8c55b9e015ef">
+    <name>ФормаПереклейки</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма переклейки</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма переклейки</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="cd3663bc-0884-47ab-b102-4c52a40bb80d">
+    <name>ФормаВыбораАнкет</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма выбора анкет</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма выбора анкет</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="ed2893d0-568f-46cd-afa3-f082c80989a6">
+    <name>ФормаПодтверждениеОбмена</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма подтверждение обмена</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма подтверждение обмена</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="e701db5b-ef4f-4a91-a454-0b1074f4b71e">
+    <name>ФормаВыбораУслуги</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма выбора услуги</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма выбора услуги</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="10891b9f-dc8a-414b-a0be-e3be4385b85f">
+    <name>ФормаВыбораЗаказа</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма выбора заказа</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма выбора заказа</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="fd7b81f3-c77d-4214-a6db-37ae4191b76e">
+    <name>ФормаДашборда</name>
+    <synonym>
+      <key>ru</key>
+      <value>Форма дашборда</value>
+    </synonym>
+    <synonym>
+      <key>uk</key>
+      <value>Форма дашборда</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="071c7cee-7080-4148-9e3e-da3f8897850d">
+    <name>ФормаВводаЯчейкиХранения</name>
+    <synonym>
+      <key>uk</key>
+      <value>Форма ввода ячейки хранения</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+  <forms uuid="edcc3b0f-7591-4430-b502-431dfad35144">
+    <name>ФормаОплатыЗаказа</name>
+    <synonym>
+      <key>uk</key>
+      <value>Форма оплаты заказа</value>
+    </synonym>
+    <usePurposes>PersonalComputer</usePurposes>
+    <usePurposes>MobileDevice</usePurposes>
+  </forms>
+</mdclass:DataProcessor>

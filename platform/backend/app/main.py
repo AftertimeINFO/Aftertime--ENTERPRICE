@@ -36,7 +36,7 @@ _DOCS = os.environ.get("AFTERTIME_API_DOCS", "").strip() in ("1", "true", "yes")
 app = FastAPI(
     docs_url="/docs" if _DOCS else None, redoc_url="/redoc" if _DOCS else None, openapi_url="/openapi.json" if _DOCS else None,
     title="Aftertime Platform API",
-    version="1.106.2",
+    version="1.107.0",
     description="Physical world model, simulation and planning API",
 )
 app.add_middleware(

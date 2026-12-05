@@ -1,7 +1,8 @@
 """Plugin «Макети інтерфейсу» (mockups 0.2.0, Aftertime 1.23.0; 0.1.0 - 1.21.0).
 
 0.2.0 (architecture v2): a mockup is a specification in YAML in the terms of 1C (``spec.py``): the real form imported from
-EDT is the base (``edt.py``, read-only EDT-MCP), the task's changes are operations over it (add / modify / remove / move by
+EDT is the base (0.7.0: ``formbase.py`` - read from ``Form.form`` by the reader of the core ``app.forms``, the same one the
+plugin «EDT (веб)» uses; before - ``edt.py``, EDT-MCP), the task's changes are operations over it (add / modify / remove / move by
 element names), the mock layer (data, state, conditional appearance, behaviour) and scenarios of the acceptance plan make
 it testable on the «Тестування» tab; after the implementation the real form is imported again and compared with the
 expected one (``verify``). 0.1.0 mockups (text of «Накидка», ``text``) still open and draw as before.
@@ -28,7 +29,7 @@ from app.db import get_db
 from app.plugins import hooks
 from app.plugins.records import RecordStore, record_view
 
-from . import edt, spec
+from . import edt, formbase, spec
 
 PLUGIN_ID = "mockups"
 COLLECTION = "forms"
@@ -267,7 +268,7 @@ def router(ctx) -> APIRouter:
         base = str(settings.get("api_base") or "").rstrip("/") + "/plugins/mockups"
         task_id = session.get("task_id")
         rows = [row for row in store(db).list() if task_id and (row.data or {}).get("task_id") == task_id]
-        # 0.6.0: with the sign-in required the API answers 401 without the token of the session
+        # 0.7.0: with the sign-in required the API answers 401 without the token of the session
         head = (f"Макети інтерфейсу (плагін Aftertime «Макети»): API {base}; у кожному запиті додавай заголовки "
                 f"«X-Aftertime-Actor: agent» і «Authorization: Bearer $AFTERTIME_SESSION_TOKEN» (змінна середовища, задає Aftertime; "
                 f"без неї - 401). Токен діє на макети лише задачі цієї сесії. Формат і правила: GET {base}/language.")
@@ -330,7 +331,7 @@ def router(ctx) -> APIRouter:
         data = clean({"title": body.get("title") or "", **body})
         is_session, own = session_task(request, db)
         if is_session and data.get("task_id") is None:
-            data["task_id"] = own  # 0.6.0: the agent's mockup belongs to the task of its session
+            data["task_id"] = own  # 0.7.0: the agent's mockup belongs to the task of its session
         actor = scoped_actor(request, db, data.get("task_id"), x_aftertime_actor)
         data["status"] = "draft"
         row = store(db).put(new_key(), data, author=actor, note="створено")
@@ -359,7 +360,7 @@ def router(ctx) -> APIRouter:
         actor = scoped_actor(request, db, current.get("task_id"), x_aftertime_actor)
         data = clean(body, current)
         if actor == "agent" and session_task(request, db)[0]:
-            data["task_id"] = current.get("task_id")  # 0.6.0: an agent session does not move a mockup to another task
+            data["task_id"] = current.get("task_id")  # 0.7.0: an agent session does not move a mockup to another task
         note = str(body.get("note") or "") or None
         changed = data.get("text") != current.get("text") or data.get("spec") != current.get("spec")
         if changed and current.get("status") in ("approved", "review"):
@@ -390,14 +391,15 @@ def router(ctx) -> APIRouter:
     @api.post("/forms/{key}/import")
     def import_base(key: str, body: dict[str, Any], request: Request, db: Session = Depends(get_db),
                     x_aftertime_actor: str | None = Header(default=None)) -> dict[str, Any]:
-        """Reads the real form from EDT (read-only) and keeps it in the mockup as the base of ``source: <fqn>``."""
+        """Reads the real form from the EDT project on disk (``Form.form``, the reader of the core ``app.forms`` - the same as
+        the plugin «EDT (веб)»; 0.7.0) and keeps it in the mockup as the base of ``source: <fqn>``."""
         fqn = str(body.get("fqn") or "").strip()
         if not fqn:
             raise HTTPException(422, "fqn: форма в EDT, напр. DataProcessor.X.Forms.Y або Document.X.Forms.ФормаДокумента")
         x_aftertime_actor = scoped_actor(request, db, (store(db).require(key).data or {}).get("task_id"), x_aftertime_actor)
         try:
-            base = edt.import_form(client(db), fqn, src_root(db))
-        except edt.EdtError as error:
+            base = formbase.import_form(src_root(db), fqn)  # 0.7.0: from Form.form by app.forms, no EDT-MCP
+        except formbase.FormImportError as error:
             raise HTTPException(502, str(error)) from None
         actor = actor_of(x_aftertime_actor)
         records = store(db)
@@ -454,8 +456,8 @@ def router(ctx) -> APIRouter:
                 forms.append({"id": expected["id"], "error": "нова форма: вкажіть implementation: <FQN форми в EDT> у специфікації"})
                 continue
             try:
-                real = edt.import_form(client(db), fqn, src_root(db))
-            except edt.EdtError as error:
+                real = formbase.import_form(src_root(db), fqn)  # 0.7.0: the same reader as the import
+            except formbase.FormImportError as error:
                 forms.append({"id": expected["id"], "fqn": fqn, "error": str(error)})
                 continue
             # a new form has every element marked «added» (spec.expected_form): all of them must exist in the implementation

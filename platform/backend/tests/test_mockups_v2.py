@@ -17,7 +17,7 @@ from app import plugins
 from app.db import engine, get_db
 from app.models import CenterSnapshot
 from app.plugins.builtin.mockups import backend as mockups
-from app.plugins.builtin.mockups import edt, spec
+from app.plugins.builtin.mockups import edt, formbase, spec
 from app.plugins.records import PluginRecord, PluginRecordVersion
 
 FIX = Path(__file__).parent / "fixtures" / "mockups"
@@ -33,6 +33,14 @@ def real(name: str, owner: str | None) -> dict:
     edt.resolve_titles(form["items"], form, obj)
     form["title"] = (obj or {}).get("synonym") or ""
     return form
+
+
+SRC = FIX / "src"  # 0.7.0: Form.form and the .mdo of the owner of the РМОП (CORE_DEV, commit 0f0cc590)
+
+
+def real_file(fqn: str = RMOP) -> dict:
+    """0.7.0: the base as the import reads it now - from Form.form by the reader of the core (app.forms)."""
+    return formbase.import_form(str(SRC), fqn)
 
 
 def find(items, name):
@@ -72,7 +80,7 @@ def test_yaml_12_booleans_keep_on_as_a_key():
 
 
 def test_example_26089_compiles_over_the_real_rmop():
-    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real_file()})
     assert compiled["problems"] == []
     rmop, sklad = compiled["forms"]
     added = find(rmop["children"], "КомандаСклад")
@@ -86,7 +94,7 @@ def test_example_26089_compiles_over_the_real_rmop():
 
 
 def test_changes_report_real_name_collisions_and_unknown_targets():
-    base = real("rmop-form", "rmop-object")
+    base = real_file()
     text = """forms:
   - id: f
     source: X
@@ -113,7 +121,7 @@ def test_changes_report_real_name_collisions_and_unknown_targets():
 
 
 def test_verify_the_implementation():
-    base = real("rmop-form", "rmop-object")
+    base = real_file()
     compiled = spec.compile_spec(EXAMPLE, {RMOP: base})
     expected = compiled["forms"][0]
     before = spec.verify(expected, base)                     # nothing implemented yet
@@ -133,7 +141,7 @@ def test_plan_and_outline_for_the_agent():
     steps = spec.plan(parsed["forms"][0])
     assert steps[0].startswith("Додати button «КомандаСклад» (Склад) у групу «Кнопки» після «КомандаДашборд», команда КомандаСклад")
     assert spec.plan(parsed["forms"][1])[0].startswith("Нова форма")
-    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real_file()})
     lines = spec.outline(compiled["forms"][0]["children"])
     assert any("КомандаСклад (button, команда КомандаСклад) «Склад» [+ нове]" in line for line in lines)
 
@@ -159,20 +167,14 @@ def client(db, monkeypatch):
     plugins.install(app, "1.23.0")
     app.dependency_overrides[get_db] = lambda: db
     row = db.get(CenterSnapshot, "plugin-mockups")
-    data = {"enabled": True, "settings": {"ui_base": "http://ui"}}
+    # 0.7.0: the import reads Form.form of the EDT project on disk (here - the fixture), no EDT-MCP
+    data = {"enabled": True, "settings": {"ui_base": "http://ui", "edt_src_dir": str(SRC)}}
     if row is None:
         db.add(CenterSnapshot(id="plugin-mockups", data=data))
     else:
         row.data = data
     db.commit()
-    state = {"real": real("rmop-form", "rmop-object")}
-
-    def fake_import(_client, fqn, _src=None):
-        if fqn != RMOP:
-            raise edt.EdtError(f"Форму {fqn} не знайдено або вона порожня")
-        return {**copy.deepcopy(state["real"]), "fqn": fqn, "title": "Робоче місце оператора прокату гірськолижного спорядження"}
-
-    monkeypatch.setattr(edt, "import_form", fake_import)
+    state = {"real": real_file()}
     test_client = TestClient(app)
     test_client.state = state
     return test_client
@@ -198,7 +200,7 @@ def test_api_flow_example_import_compile_tests_verify(client):
     rmop = next(form for form in verified["forms"] if form["id"] == "rmop")
     assert rmop["report"]["failed"] == 4 and verified["ok"] is False
     sklad = next(form for form in verified["forms"] if form["id"] == "sklad")
-    assert "не знайдено" in sklad["error"]                      # the new form is not implemented yet
+    assert "немає" in sklad["error"]                      # the new form is not implemented yet
     md = client.get(f"{base}/forms/{key}/agent.md").text
     assert "### Що реалізувати" in md and "КомандаСклад" in md and "## Перевірка реалізації" in md and "сценарії" not in md.split("## Специфікація")[0][:0]
     assert "## Останній прогін сценаріїв" in md
@@ -223,7 +225,7 @@ def test_language_has_spec_and_sketch(client):
 def test_frontend_fixture_is_the_backend_compile():
     """The frontend runtime tests use a compiled copy of the example: it must be what the backend compiles now."""
     path = Path(__file__).parent / "fixtures" / "mockups" / "task-26089.compiled.json"
-    compiled = spec.compile_spec(EXAMPLE, {RMOP: real("rmop-form", "rmop-object")})
+    compiled = spec.compile_spec(EXAMPLE, {RMOP: real_file()})
     assert json.loads(path.read_text(encoding="utf-8")) == json.loads(json.dumps(compiled, ensure_ascii=False))
 
 
@@ -259,6 +261,52 @@ def test_layout_from_form_file(tmp_path):
     assert edt.form_path("/s", "CommonForm.Ф").replace("\\", "/") == "/s/CommonForms/Ф/Form.form"
 
 
+def test_base_from_form_file_by_the_reader_of_the_core(tmp_path):
+    """0.7.0: the base is read from Form.form by app.forms (the reader of «EDT (веб)»): kinds of the spec, layout of the .form."""
+    rmop = real_file()
+    assert rmop["title"] == "Робоче місце оператора прокату гірськолижного спорядження" and rmop["reader"] == "file"
+    assert rmop["form_layout"]["group"] == "Vertical" and rmop["form_layout"]["commandBarLocation"] == "None"
+    assert find(rmop["items"], "ГруппаПанелей")["grouping"] == "alwaysHorizontal"
+    button = find(rmop["items"], "ВыдачаВПрокат")
+    assert button["kind"] == "button" and button["title"] == "Видача у прокат" and button["type"] == "UsualButton"
+    assert button["layout"]["width"] == 20 and button["layout"]["horizontalStretch"] is True
+    table1 = find(rmop["items"], "Стол1")
+    assert table1["kind"] == "group" and table1["grouping"] == "vertical" and table1["layout"]["width"] == 30
+    field = find(rmop["items"], "МоментВыдачи_Стол1")
+    assert field["kind"] == "field" and field["field"] == "input" and field["visible"] is False
+    assert field["layout"]["dataChars"] == 7 and field["layout"]["defStretch"] is False      # a date: 7 characters, no stretch
+    assert find(rmop["items"], "Телефон_Стол1")["decoration"] == "label"
+    assert len(spec.expected_names(rmop["items"])) > 120
+    with pytest.raises(formbase.FormImportError):
+        formbase.import_form(str(SRC), "DataProcessor.РабочееМестоОператораПрокатаГорнолыжногоСнаряжения.Forms.Нема")
+    with pytest.raises(formbase.FormImportError):
+        formbase.import_form(str(SRC), "DataProcessor.../Forms.x")
+    with pytest.raises(formbase.FormImportError):
+        formbase.import_form(str(tmp_path / "нема"), RMOP)
+    folder = tmp_path / "DataProcessors" / "РМ" / "Forms" / "Ф"
+    folder.mkdir(parents=True)
+    (folder / "Form.form").write_text(LAYOUT_XML, encoding="utf-8")
+    small = formbase.import_form(str(tmp_path), "DataProcessor.РМ.Forms.Ф")
+    settings = find(small["items"], "Настройки")
+    assert settings["command"] == "Настройки" and settings["layout"]["picture"] == "CommonPicture.Налаштування"
+    assert settings["layout"]["representation"] == "Picture"
+    assert find(small["items"], "ВыдачаВПрокат")["layout"]["enabled"] == "false"
+
+
+def test_old_base_layout_is_normalized_to_the_words_of_the_form():
+    """0.7.0: a base imported before (layout of mockups 0.4) keeps working: stretch/disabled/hidden/align/picture."""
+    assert formbase.normalize_layout({"stretch": True, "disabled": True, "align": "Right", "spacing": "Half", "picture": "Х", "width": 3}) == {
+        "horizontalStretch": True, "enabled": "false", "groupHorizontalAlign": "Right", "verticalSpacing": "Half",
+        "picture": "CommonPicture.Х", "width": 3}
+    old = real("rmop-form", "rmop-object")
+    find(old["items"], "Кнопки")["layout"] = {"hidden": True}
+    compiled = spec.compile_spec("forms: [{id: f, source: X, changes: [{add: {name: Н, kind: button, layout: {stretch: true}}, to: ГруппаПанелей}]}]",
+                                 {"X": old})
+    form = compiled["forms"][0]
+    assert find(form["children"], "Кнопки")["visible"] is False and find(form["children"], "Н")["layout"] == {"horizontalStretch": True}
+    assert form["layout"] == {"group": "Vertical"}
+
+
 def test_new_element_takes_the_size_of_its_neighbours_and_mock_adds_layout():
     """0.4.1: «Склад» added among the 2-line stretched buttons of the РМОП is the same size; the mock layer adds the color
     the code of the form sets; the plan names the EDT properties."""
@@ -282,7 +330,7 @@ def test_new_element_takes_the_size_of_its_neighbours_and_mock_adds_layout():
     assert compiled["problems"] == []
     group = compiled["forms"][0]["children"][0]
     added = next(item for item in group["children"] if item["name"] == "ОткрытьСклад_Стол1")
-    assert added["layout"] == {"height": 2, "stretch": True, "inherited": "АктивироватьСтол4"}  # size only, not color/availability
+    assert added["layout"] == {"height": 2, "horizontalStretch": True, "inherited": "АктивироватьСтол4"}  # 0.7.0: words of the .form  # size only, not color/availability
     assert next(item for item in group["children"] if item["name"] == "Свій")["layout"] == {"height": 1}
     assert compiled["forms"][0]["children"][1]["layout"] == {"width": 30, "backColor": "#ccffcc"}
     parsed, _ = spec.load(text)

@@ -11,7 +11,7 @@
 export type Row = Record<string, any>;
 export type Mark = "base" | "added" | "modified" | "removed" | "moved";
 export type El = Row & { name: string; kind: string; title?: string; children?: El[]; _mark?: Mark; _was?: Row };
-export type CForm = { id: string; title: string; source?: string | null; children: El[] };
+export type CForm = { id: string; title: string; source?: string | null; children: El[]; /** 0.7.0: the layout of the window (.form) */ layout?: Row };
 export type Compiled = { forms: CForm[]; spec: { state?: Row; data?: Row; scenarios?: Scenario[] }; problems: string[] };
 export type Step = Row;
 export type Scenario = { name: string; steps: Step[] };
@@ -251,10 +251,11 @@ export class MockSession {
     return !!found && [...found.path, found.el].every((item) => this.shown(item));
   }
 
-  /** Unavailable: ``disabled`` of the mockup, otherwise «Доступність» of the real form (0.4.0, ``layout.disabled``). */
+  /** Unavailable: ``disabled`` of the mockup, otherwise «Доступність» of the real form (0.4.0; 0.7.0 - ``layout.enabled``). */
   disabled(el: El): boolean {
     if (el.disabled !== undefined) return !!this.safe(el.disabled, {}, false);
-    return !!(el.layout && el.layout.disabled);
+    // mockups 0.7.0: the layout in the words of the .form (``enabled: "false"``); ``disabled`` - a base before 0.7.0
+    return !!(el.layout && (el.layout.enabled === "false" || el.layout.enabled === false || el.layout.disabled));
   }
 
   value(el: El): any {

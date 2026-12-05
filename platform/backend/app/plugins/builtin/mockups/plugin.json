@@ -1,7 +1,7 @@
 {
   "id": "mockups",
   "name": "Макети інтерфейсу",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "minAppVersion": "1.23.0",
   "description": "Макети форм 1С до початку розробки: реальна форма з EDT як основа, доопрацювання задачі - операціями над нею, тестові дані й поведінка, сценарії плану приймання на вкладці «Тестування», перевірка реалізації за EDT після розробки. Погоджує лише людина; агент читає, пропонує й перевіряє макети через API.",
   "author": "Aftertime",
@@ -13,8 +13,10 @@
   "settings": [
     {"key": "mockup_first", "title": "Спершу макет, потім розробка", "type": "boolean", "default": true,
      "help": "Агент задачі без погодженого макета не починає змін форм у EDT, а спершу пропонує макет на погодження"},
-    {"key": "edt_mcp_url", "title": "EDT-MCP (лише читання форм)", "type": "string", "default": "http://host.docker.internal:8765/mcp",
-     "help": "Звідки API бере реальні форми (get_metadata_details). З контейнера - host.docker.internal; EDT має бути запущена з плагіном EDT-MCP"},
+    {"key": "edt_mcp_url", "title": "EDT-MCP", "type": "string", "default": "http://host.docker.internal:8765/mcp",
+     "help": "З 0.7.0 для імпорту й перевірки форм не потрібен: форма читається з Form.form проєкту EDT на диску (тим самим кодом, що «EDT (веб)»)"},
+    {"key": "edt_src_dir", "title": "src проєкту EDT у контейнері API", "type": "string", "default": "",
+     "help": "Порожньо - /edt/<Проєкт EDT>/src (том AFTERTIME_EDT_WORKSPACE, лише читання): звідси імпорт реальної форми, перевірка реалізації й картинки"},
     {"key": "edt_project", "title": "Проєкт EDT", "type": "string", "default": "CORE_DEV"},
     {"key": "api_base", "title": "Адреса API Aftertime для агента", "type": "string", "default": "http://127.0.0.1:8000/api/v1",
      "help": "Звідки агент на хості читає й створює макети (curl / Invoke-RestMethod)"},

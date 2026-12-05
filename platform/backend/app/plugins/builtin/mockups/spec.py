@@ -34,6 +34,8 @@ from typing import Any
 
 import yaml
 
+from .formbase import normalize_items, normalize_layout
+
 KINDS = {"group", "pages", "page", "popup", "buttonGroup", "commandBar", "columnGroup", "field", "button", "decoration", "table", "unknown"}
 CONTAINERS = {"group", "pages", "page", "popup", "buttonGroup", "commandBar", "columnGroup", "form"}
 OPS = ("add", "modify", "remove", "move")
@@ -173,6 +175,7 @@ def expected_form(form: dict[str, Any], base: dict[str, Any] | None) -> tuple[di
         _mark_tree(items, "added" if form.get("new", True) else "base")
         title = form.get("title") or form.get("id")
     root = {"name": "", "kind": "form", "children": items}
+    normalize_items(root["children"])  # 0.7.0: the layout of an old base in the words of the .form
     for index, op in enumerate(form.get("changes") or []):
         if not isinstance(op, dict):
             continue
@@ -180,6 +183,7 @@ def expected_form(form: dict[str, Any], base: dict[str, Any] | None) -> tuple[di
         label = f"{form.get('id')}.changes[{index}]"
         if "add" in op:
             node = copy.deepcopy(op["add"])
+            normalize_items([node])
             if not node.get("name"):
                 problems.append(f"{label}: новий елемент без name")
                 continue
@@ -198,7 +202,7 @@ def expected_form(form: dict[str, Any], base: dict[str, Any] | None) -> tuple[di
             node.setdefault("_was", {})
             for key, value in changes.items():
                 node["_was"].setdefault(key, node.get(key))
-                node[key] = value
+                node[key] = normalize_layout(value) if key == "layout" else value
             if node.get("_mark") == "base":
                 node["_mark"] = "modified"
         elif "remove" in op:
@@ -226,11 +230,14 @@ def expected_form(form: dict[str, Any], base: dict[str, Any] | None) -> tuple[di
         if isinstance(patch, dict):
             target[0].update({key: value for key, value in patch.items() if key not in ("name", "kind", "children", "layout")})
             if isinstance(patch.get("layout"), dict):  # 0.4.1: what the code of the form sets (color, visibility) adds to the .form
-                target[0]["layout"] = {**(target[0].get("layout") or {}), **patch["layout"]}
-    return {"id": form.get("id"), "title": title, "source": form.get("source"), "children": root["children"]}, problems
+                target[0]["layout"] = {**(target[0].get("layout") or {}), **normalize_layout(patch["layout"])}
+    # 0.7.0: the layout of the window (group, command bar location…) for the layouter of the form
+    form_layout = (base or {}).get("form_layout") or {"group": "Vertical"}
+    return {"id": form.get("id"), "title": title, "source": form.get("source"), "layout": form_layout, "children": root["children"]}, problems
 
 
-SIZE_KEYS = ("height", "stretch", "width", "titleLocation", "representation")
+# 0.7.0: the words of the .form (``stretch`` of the bases before 0.7.0 is ``horizontalStretch`` after normalize_layout)
+SIZE_KEYS = ("height", "horizontalStretch", "width", "titleLocation", "representation")
 
 
 def inherit_layout(items: list[dict[str, Any]]) -> None:
@@ -259,7 +266,7 @@ def layout_note(layout: dict[str, Any] | None) -> str:
         parts.append(f"Высота {lay['height']}")
     if lay.get("width"):
         parts.append(f"Ширина {lay['width']}")
-    if lay.get("stretch"):
+    if lay.get("horizontalStretch") or lay.get("stretch"):
         parts.append("РастягиватьПоГоризонтали = Истина")
     if lay.get("titleLocation"):
         parts.append(f"ПоложениеЗаголовка {lay['titleLocation']}")
