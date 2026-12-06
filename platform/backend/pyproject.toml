@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aftertime-platform"
-version = "1.108.1"
+version = "1.109.0"
 description = "Physical world model, simulation and planning API"
 requires-python = ">=3.13"
 dependencies = [

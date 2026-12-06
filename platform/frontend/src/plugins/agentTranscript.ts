@@ -9,7 +9,25 @@ export type TranscriptItem =
   | { kind: "finish"; seq: number; at: string; status: string; cost: number; turns?: number; error?: string | null }
   | { kind: "system"; seq: number; at: string; data: Row };
 
-export const MODE_TITLES: Record<string, string> = { plan: "Спершу план", default: "Схвалювати все", acceptEdits: "Приймати правки" };
+export const MODE_TITLES: Record<string, string> = {
+  plan: "Спершу план", default: "Схвалювати все", acceptEdits: "Приймати правки",
+  // 1.109.0 (AftertimeINFO/Aftertime--ENTERPRICE#5): the other permission modes of the Claude Agent SDK
+  auto: "Авто (класифікатор Claude)", dontAsk: "Не питати", bypassPermissions: "Без схвалень",
+};
+/** 1.109.0: what each mode means for the person (the hint under «Режим»). */
+export const MODE_HINTS: Record<string, string> = {
+  plan: "Спершу агент складе план і чекатиме його схвалення.",
+  default: "Що не дозволено правилами Aftertime, ви схвалюєте.",
+  acceptEdits: "Правки файлів у робочій теці приймаються без питання.",
+  auto: "Що не вирішили правила Aftertime, схвалює класифікатор Claude; заборони Aftertime діють.",
+  dontAsk: "Агент не питає: що правила Aftertime не дозволяють, відхиляється без вас.",
+  bypassPermissions: "Без схвалень, лише в контурі «лише читання»; заборони Aftertime і контуру діють.",
+};
+const READ_ONLY_MODES = ["bypassPermissions"];
+/** 1.109.0: the modes of a contour - a write contour does not get the modes without approvals (the server checks too). */
+export function modesFor(access: string | undefined, current = ""): [string, string][] {
+  return Object.entries(MODE_TITLES).filter(([key]) => key === current || access === "read" || !READ_ONLY_MODES.includes(key));
+}
 export const STATUS_TITLES: Record<string, string> = {
   queued: "у черзі", running: "працює", approval: "чекає схвалення", idle: "готовий", error: "помилка", stopped: "зупинено", cancelled: "забрано з черги",
 };

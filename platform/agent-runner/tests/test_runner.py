@@ -764,3 +764,45 @@ def test_a_batch_aftertime_rejects_does_not_block_the_turn():
     turn.emit("text", {"text": "ще"})
     asyncio.run(turn.flush())
     assert turn.stop is True
+
+def test_unattended_modes_decide_in_the_hook():
+    """0.10.0 (Aftertime--ENTERPRICE#5): auto, dontAsk, bypassPermissions - the engine of Aftertime decides in PreToolUse."""
+    verdicts = {"Bash": {"decision": "deny", "reason": "push заборонено"}, "Write": {"decision": "allow", "reason": "тека задачі"}}
+
+    async def check(mode):
+        api = FakeAftertime(verdicts=verdicts)
+        turn = Turn(api, {**SPEC, "mode": mode}, fake_sdk(None), lambda event: None)
+        assert turn.mode() == mode
+        hook = turn.pre_tool_use
+        deny = await hook({"tool_name": "Bash", "tool_input": {"command": "echo"}}, "u1", None)
+        allow = await hook({"tool_name": "Write", "tool_input": {"file_path": "x"}}, "u2", None)
+        ask = await hook({"tool_name": "Edit", "tool_input": {"file_path": "x"}}, "u3", None)
+        person = await hook({"tool_name": "AskUserQuestion", "tool_input": {}}, "u4", None)
+        decide_calls = sum(1 for call in api.calls if call[1].endswith("/decide"))
+        return turn, api, deny, allow, ask, person, decide_calls
+
+    for mode in ("auto", "dontAsk", "bypassPermissions"):
+        turn, api, deny, allow, ask, person, calls = asyncio.run(check(mode))
+        assert deny["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert allow["hookSpecificOutput"]["permissionDecision"] == "allow"
+        assert person["hookSpecificOutput"]["permissionDecision"] == "ask"
+        assert calls == 3
+        if mode == "dontAsk":
+            assert ask["hookSpecificOutput"]["permissionDecision"] == "deny"
+        else:
+            assert ask == {} and "u3" in turn.hook_verdicts
+
+    async def default_mode():
+        api = FakeAftertime(verdicts=verdicts)
+        turn = Turn(api, {**SPEC, "mode": "default"}, fake_sdk(None), lambda event: None)
+        answer = await turn.pre_tool_use({"tool_name": "Write", "tool_input": {"file_path": "x"}}, "u1", None)
+        return answer, api.calls
+
+    answer, calls = asyncio.run(default_mode())
+    assert answer == {} and not calls  # the old modes: the engine is asked in can_use_tool, not in the hook
+
+    async def silent():  # an Aftertime that cannot decide: nothing runs unchecked
+        turn = Turn(FakeAftertime(verdicts=None), {**SPEC, "mode": "bypassPermissions"}, fake_sdk(None), lambda event: None)
+        return await turn.pre_tool_use({"tool_name": "Write", "tool_input": {}}, "u1", None)
+
+    assert asyncio.run(silent())["hookSpecificOutput"]["permissionDecision"] == "deny"

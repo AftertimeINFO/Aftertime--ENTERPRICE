@@ -44,7 +44,13 @@ POLL_APPROVAL = 1.5
 FINISH_PATIENCE = 3600.0  # 0.6.0: how long the end of a turn waits for Aftertime (an update, a restart)
 HELLO_EVERY = 20.0
 IDLE_POLL = 3.0
-MODES = ("plan", "default", "acceptEdits")
+MODES = ("plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions")
+# 0.10.0 (AftertimeINFO/Aftertime--ENTERPRICE#5): in these modes Claude Code does not call ``can_use_tool`` for every
+# call (auto - its classifier decides, dontAsk - what is not allowed is refused, bypassPermissions - nothing is asked),
+# so the permission engine of Aftertime decides in the PreToolUse hook: its «deny» holds in every mode, its «allow»
+# lets the call run, its «ask» is refused in dontAsk and left to Claude Code otherwise. bypassPermissions is given by
+# Aftertime only to read-only contours.
+UNATTENDED = ("auto", "dontAsk", "bypassPermissions")
 # Background work of a turn (Aftertime 1.14.1). A result ends one answer of Claude Code, not the turn: agents it started
 # in the background go on, and the completion of each wakes the session for one more answer.
 # 0.9.1 (#26088, 30.11): background shells too (Bash with run_in_background). The agent said «чекаю на результат», the
@@ -252,6 +258,11 @@ def prompt_content(prompt: str, images: list[dict[str, Any]] | None, paths: list
     return content
 
 
+def hook_answer(decision: str, reason: str) -> dict[str, Any]:
+    """The answer of the PreToolUse hook: allow, deny or ask, with the reason Claude Code shows the agent."""
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": decision, "permissionDecisionReason": reason}}
+
+
 class Turn:
     def __init__(self, api: Any, spec: dict[str, Any], sdk: Any, echo: Callable[[dict], None]) -> None:
         self.api = api
@@ -272,6 +283,7 @@ class Turn:
         # 0.2.2: calls waiting for a person (an approval, a question): while one waits, the silence of the stream is
         # the person's, not the agent's - the first question of a live session closed the turn after 2 min (26089).
         self.asking = 0
+        self.hook_verdicts: dict[str, dict[str, Any]] = {}  # 0.10.0: tool_use_id -> the verdict the hook already got
 
     # ---------------------------------------------------------- events and stop
 
@@ -351,11 +363,35 @@ class Turn:
     async def pre_tool_use(self, input_data: dict[str, Any], tool_use_id: str | None, context: Any) -> dict[str, Any]:
         tool = str(input_data.get("tool_name") or "")
         reason = denied(self.profile, tool, input_data.get("tool_input"))
-        if not reason:
+        if reason:
+            self.emit("denied", {"tool": tool, "tool_use_id": tool_use_id, "rule": reason})
+            return hook_answer("deny", f"Заборонено правилом Aftertime ({reason}). Не обходь заборону іншим інструментом; якщо дія потрібна - попроси людину.")
+        mode = self.mode()
+        if mode not in UNATTENDED:
             return {}
-        self.emit("denied", {"tool": tool, "tool_use_id": tool_use_id, "rule": reason})
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": f"Заборонено правилом Aftertime ({reason}). Не обходь заборону іншим інструментом; якщо дія потрібна - попроси людину."}}
+        if tool in PERSON_ONLY:  # a plan and a question stay with a person in every mode
+            return hook_answer("ask", "Питання й план вирішує людина в Aftertime")
+        tool_input = input_data.get("tool_input") or {}
+        verdict = await self.policy(tool, tool_input)
+        if verdict is None:  # Aftertime does not answer: nothing runs unchecked
+            return hook_answer("deny", "Підсистема дозволів Aftertime не відповіла: виклик не виконано. Повтори пізніше або попроси людину.")
+        decision = verdict.get("decision")
+        if decision in ("allow", "deny"):
+            self.emit("policy", {"tool": tool, "tool_use_id": tool_use_id, "decision": decision, "layer": verdict.get("layer"),
+                                 "reason": verdict.get("reason"), "rule": verdict.get("rule"), "mode": mode})
+        if decision == "deny":
+            return hook_answer("deny", f"Заборонено підсистемою дозволів Aftertime: {verdict.get('reason') or verdict.get('rule') or ''}. "
+                                       "Не обходь заборону іншим інструментом; якщо дія потрібна - попроси людину.")
+        if decision == "allow":
+            return hook_answer("allow", f"Дозволено Aftertime: {verdict.get('reason') or verdict.get('rule') or ''}")
+        if mode == "dontAsk":
+            self.emit("policy", {"tool": tool, "tool_use_id": tool_use_id, "decision": "deny", "layer": "режим",
+                                 "reason": "режим «Не питати»: правила не дозволяють", "mode": mode})
+            return hook_answer("deny", "Режим «Не питати»: правила Aftertime цей виклик не дозволяють, людину не питаю. "
+                                       "Зроби інакше або скажи людині, якого дозволу бракує.")
+        if tool_use_id:  # auto, bypassPermissions: Claude Code decides; if it asks, can_use_tool reuses this verdict
+            self.hook_verdicts[tool_use_id] = verdict
+        return {}
 
     async def can_use_tool(self, tool: str, tool_input: dict[str, Any], context: Any) -> Any:
         sdk = self.sdk
@@ -367,7 +403,8 @@ class Turn:
         verdict = None
         if tool not in PERSON_ONLY:
             # 0.3.0 (Aftertime 1.16.0): the permission engine of Aftertime decides first; a person only when it says «ask»
-            verdict = await self.policy(tool, tool_input)
+            known = self.hook_verdicts.pop(str(getattr(context, "tool_use_id", None) or ""), None)
+            verdict = known or await self.policy(tool, tool_input)
             if verdict is None and auto_allowed(self.profile, tool):  # an Aftertime before 1.16.0: the old rule
                 return sdk.PermissionResultAllow(updated_input=tool_input)
             if verdict and verdict.get("decision") in ("allow", "deny"):

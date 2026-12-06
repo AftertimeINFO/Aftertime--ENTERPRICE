@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { Row } from "../api";
 import {
-  MODE_TITLES, STATUS_TITLES, agentQuestions, answerText, describeTool, groupTranscript, setCostCurrency, systemLine, tokens, toolTitle, transcript, usd,
+  MODE_HINTS, MODE_TITLES, STATUS_TITLES, agentQuestions, answerText, describeTool, groupTranscript, modesFor, setCostCurrency, systemLine, tokens, toolTitle, transcript, usd,
   type TranscriptBlock, type TranscriptItem,
 } from "./agentTranscript";
 import { AgentInfoPanel, type AgentInfo, PanelSplitter, PanelToggles, agentInfo, clampWidth, keepWidths, storedWidths } from "./agentInfo";
@@ -161,6 +161,8 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
   useEffect(() => { setModel(conn?.default_model || ""); setEffort(conn?.effort || ""); }, [conn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setTaskId(task); setName(title); }, [task, title]);
   const chosen = contours.find((item) => item.id === contour);
+  const modes = modesFor(chosen?.access);
+  useEffect(() => { if (chosen && !modes.some(([key]) => key === mode)) setMode("default"); }, [chosen?.access]); // eslint-disable-line react-hooks/exhaustive-deps
   const attach = useImageAttach(onError, draft);
   const ready = Boolean(prompt.trim() || attach.images.length);
   const forget = () => { setPrompt(""); attach.clear(); };
@@ -189,13 +191,13 @@ function NewSession({ send, contours, connections, task, title, onCreated, onCan
           {contours.map((item) => <option key={item.id} value={item.id}>{item.title} - {item.access === "write" ? "запис" : "лише читання"}</option>)}
         </select></label>
         <label>Режим <select value={mode} onChange={(event) => setMode(event.target.value)}>
-          {Object.entries(MODE_TITLES).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+          {modes.map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select></label>
       </div>
       {chosen && <p className="agent-hint">
-        {chosen.access === "write" ? "Контур дозволяє запис: кожну дію, що змінює систему, ви схвалюєте." : "Контур лише для читання: запис файлів і змінні виклики вимкнені правилами."}
+        {chosen.access === "write" ? (["auto", "dontAsk"].includes(mode) ? "Контур дозволяє запис." : "Контур дозволяє запис: кожну дію, що змінює систему, ви схвалюєте.") : "Контур лише для читання: запис файлів і змінні виклики вимкнені правилами."}
         {chosen.lock ? ` Поки агент працює, ресурс ${chosen.lock} змінює лише ця сесія.` : ""}
-        {mode === "plan" ? " Спершу агент складе план і чекатиме його схвалення." : mode === "acceptEdits" ? " Правки файлів у робочій теці приймаються без питання." : ""}
+        {MODE_HINTS[mode] ? ` ${MODE_HINTS[mode]}` : ""}
       </p>}
     </fieldset>
     <fieldset>
@@ -561,8 +563,9 @@ function SessionPane({ id, get, send, contours, onError, onOpen, onChanged, onOp
             {!(detail.models as string[]).includes(model) && model && <option value={model}>{model}</option>}
             {(detail.models as string[]).map((item) => <option key={item} value={item}>{item}</option>)}
           </select>}
-          <select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="Режим повідомлення" title="Режим наступного повідомлення">
-            {Object.entries(MODE_TITLES).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+          <select value={mode} onChange={(event) => setMode(event.target.value)} aria-label="Режим повідомлення" title={`Режим наступного повідомлення. ${MODE_HINTS[mode] || ""}`}>
+            {modesFor(contours.find((item) => item.id === (forking && forkContour ? forkContour : session.contour))?.access, mode)
+              .map(([key, value]) => <option key={key} value={key}>{value}</option>)}
           </select>
           <label className="agent-check" title="Нова сесія продовжує цю розмову з цього місця, ця лишається як є">
             <input type="checkbox" checked={forking} disabled={!session.sdk_session} onChange={(event) => setForking(event.target.checked)} /> гілкою

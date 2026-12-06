@@ -203,17 +203,20 @@ def _event_view(event: AgentEvent) -> dict[str, Any]:
     return {"seq": event.seq, "turn_id": event.turn_id, "at": event.at, "kind": event.kind, "data": event.data}
 
 
-def queue_turn(db: Session, session: AgentSession, prompt: str, mode: str, images: Any = None, queue: bool = False) -> AgentTurn:
+def queue_turn(db: Session, session: AgentSession, prompt: str, mode: str, images: Any = None, queue: bool = False,
+               access: str = "write") -> AgentTurn:
     """A new message of the person. 1.46.0: with ``queue`` a message written while the agent works waits in the queue
-    of the session (``user`` event with ``queued``) and starts after the turns before it, as in Claude; without - 409."""
+    of the session (``user`` event with ``queued``) and starts after the turns before it, as in Claude; without - 409.
+    1.109.0: ``access`` of the contour of the session - a write contour does not get the modes without approvals."""
+    problem = logic.mode_error(mode, access)
+    if problem:
+        raise HTTPException(422, problem)
     active = db.scalar(select(func.count()).select_from(AgentTurn)
                        .where(AgentTurn.session_id == session.id, AgentTurn.status.in_(ACTIVE)))
     if active and not queue:
         raise HTTPException(409, "Агент ще працює над попереднім повідомленням: дочекайтеся або зупиніть його")
     if active and active > QUEUE_MAX:
         raise HTTPException(409, f"У черзі вже {QUEUE_MAX} повідомлень: дочекайтеся, поки агент їх візьме")
-    if mode not in logic.MODES:
-        raise HTTPException(422, f"Режим: {', '.join(logic.MODES)}")
     turn = AgentTurn(session_id=session.id, prompt=prompt, mode=mode, status="queued")
     db.add(turn)
     db.flush()
@@ -771,7 +774,7 @@ def router(ctx: Any) -> APIRouter:
         pics.check(body.get("images"))  # 1.31.0: a bad picture creates no session
         values = settings(db)
         contour = _text(body.get("contour"), 80) or "dev"
-        profile_for(db, values, contour)
+        access = profile_for(db, values, contour)["access"]
         conn = find_connection(db, _text(body.get("connection"), 40) or None)
         if conn is None or not conn.get("enabled"):
             raise HTTPException(422, "Підключення немає або воно вимкнене («Налаштування агентів»)")
@@ -789,7 +792,7 @@ def router(ctx: Any) -> APIRouter:
         db.flush()
         if task.get("error"):
             add_event(db, session, "notice", {"text": f"Задачу #{task_id} не прочитано: {task['error']}"})
-        queue_turn(db, session, prompt, session.mode, body.get("images"))
+        queue_turn(db, session, prompt, session.mode, body.get("images"), access=access)
         db.commit()
         if task_id:  # 1.32.0: hooks of the task (e.g. «Розробка» - the task moves to the stage of development)
             hooks.agent_session_created(db, hook_session(session))
@@ -940,7 +943,8 @@ def router(ctx: Any) -> APIRouter:
                 raise HTTPException(422, f"Модель {model} не дозволена підключенню: {', '.join(allowed)}")
             session.model = model
             add_event(db, session, "notice", {"text": f"Модель змінено: {model}"})
-        turn = queue_turn(db, session, prompt, str(body.get("mode") or session.mode), body.get("images"), queue=True)
+        turn = queue_turn(db, session, prompt, str(body.get("mode") or session.mode), body.get("images"), queue=True,
+                          access=profile_for(db, settings(db), session.contour)["access"])
         db.commit()
         return _turn_view(turn)
 
@@ -1022,7 +1026,7 @@ def router(ctx: Any) -> APIRouter:
         if not parent.sdk_session_id:
             raise HTTPException(409, "У сесії ще немає розмови агента, яку можна розгалузити")
         contour = _text(body.get("contour"), 80) or parent.contour
-        profile_for(db, settings(db), contour)
+        access = profile_for(db, settings(db), contour)["access"]
         child = AgentSession(task_id=parent.task_id, task_url=parent.task_url, context=parent.context, contour=contour,
                              title=_text(body.get("title"), 300) or f"{parent.title} (гілка)", model=_text(body.get("model"), 80) or parent.model,
                              connection=parent.connection, effort=str(body.get("effort") or parent.effort or ""),
@@ -1031,7 +1035,7 @@ def router(ctx: Any) -> APIRouter:
         db.add(child)
         db.flush()
         add_event(db, child, "notice", {"text": f"Гілка сесії «{parent.title}»", "parent_id": parent.id})
-        queue_turn(db, child, prompt, child.mode, body.get("images"))
+        queue_turn(db, child, prompt, child.mode, body.get("images"), access=access)
         db.commit()
         return _session_view(child)
 
@@ -1298,7 +1302,9 @@ def router(ctx: Any) -> APIRouter:
         if task_files:
             extra = [logic.files_paragraph(task_files, work), *extra]
         return {
-            "turn_id": turn.id, "session_id": session.id, "prompt": turn.prompt, "mode": turn.mode,
+            # 1.109.0: a contour that became writable after the message was queued does not run it without approvals
+            "turn_id": turn.id, "session_id": session.id, "prompt": turn.prompt,
+            "mode": "default" if logic.mode_error(turn.mode, profile.get("access") or "read") else turn.mode,
             "model": session.model or conn.get("default_model") or None, "resume": session.sdk_session_id, "fork": session.fork_pending,
             "cwd": values.get("cwd"), "setting_sources": sources, "profile": profile,
             # 1.20.0: paragraphs of other plugins (extension point agent_prompt), e.g. the mockups of the task

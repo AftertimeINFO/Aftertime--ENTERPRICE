@@ -140,6 +140,28 @@ def api():
         connection.close()
 
 
+def test_modes_by_access():
+    """1.109.0 (Aftertime--ENTERPRICE#5): the other modes of the SDK; a write contour does not get bypassPermissions."""
+    assert {"auto", "dontAsk", "bypassPermissions"} <= set(logic.MODES)
+    assert logic.mode_error("auto", "write") is None and logic.mode_error("dontAsk", "write") is None
+    assert logic.mode_error("bypassPermissions", "read") is None
+    assert "лише читання" in logic.mode_error("bypassPermissions", "write")
+    assert logic.mode_error("yolo", "read").startswith("Режим")
+
+
+def test_modes_of_sessions(api):
+    client, _ = api
+    base = "/api/v1/plugins/agents"
+    refused = client.post(f"{base}/sessions", json={"prompt": "A", "contour": "dev", "mode": "bypassPermissions", "title": "B"})
+    assert refused.status_code == 422 and "лише читання" in refused.json()["detail"]
+    auto = client.post(f"{base}/sessions", json={"prompt": "A", "contour": "dev", "mode": "auto", "title": "Авто"}).json()
+    assert auto["mode"] == "auto"
+    read = client.post(f"{base}/sessions", json={"prompt": "A", "contour": "test", "mode": "bypassPermissions", "title": "R"}).json()
+    assert read["mode"] == "bypassPermissions"
+    message = client.post(f"{base}/sessions/{auto['id']}/messages", json={"prompt": "ще", "mode": "bypassPermissions"})
+    assert message.status_code == 422
+
+
 def test_turn_flow(api):
     client, _ = api
     base = "/api/v1/plugins/agents"

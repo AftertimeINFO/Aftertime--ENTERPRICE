@@ -18,10 +18,23 @@ EDIT_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path
 # 1.28.0: a write contour locks its resource only for the calls that must not run in two sessions at once (update of the
 # infobase, deletion and renaming of metadata), not for the whole message - several sessions work on one project at once.
 LOCK_CALLS = [r"^mcp__edt__(update_database|delete_metadata|rename_metadata_object|clean_project|import_configuration_from_xml|create_infobase|delete_infobase|delete_project)$"]
-MODES = {"plan": "Спершу план", "default": "Схвалювати все", "acceptEdits": "Приймати правки"}
+MODES = {"plan": "Спершу план", "default": "Схвалювати все", "acceptEdits": "Приймати правки",
+         # 1.109.0 (AftertimeINFO/Aftertime--ENTERPRICE#5): the other permission modes of the Claude Agent SDK; the runner
+         # (0.10.0) asks the permission engine of Aftertime in PreToolUse for them, so its denials hold in each one
+         "auto": "Авто (класифікатор Claude)", "dontAsk": "Не питати", "bypassPermissions": "Без схвалень"}
+READ_ONLY_MODES = ("bypassPermissions",)  # modes a contour with write access does not get
 GAP = timedelta(minutes=30)
 MAX_EVENT_BYTES = 64_000
 
+
+
+def mode_error(mode: str, access: str) -> str | None:
+    """Why a mode is not allowed for a message in a contour with this access (``read``/``write``), or None."""
+    if mode not in MODES:
+        return f"Режим: {', '.join(MODES)}"
+    if mode in READ_ONLY_MODES and access != "read":
+        return f"Режим «{MODES[mode]}» доступний лише в контурі «лише читання»: у контурі із записом дії, що змінюють систему, схвалює людина"
+    return None
 
 def lines(text: Any) -> list[str]:
     return [line.strip() for line in str(text or "").splitlines() if line.strip() and not line.strip().startswith("#")]
