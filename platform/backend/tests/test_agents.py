@@ -485,3 +485,56 @@ def test_message_with_pasted_image(api, tmp_path, monkeypatch):
     claimed = client.post(f"{base}/runner/claim").json()
     assert claimed["session_id"] == session["id"]
     assert claimed["images"] == [{"id": image["id"], "name": "знімок.png", "media_type": "image/png", "data": PNG_1PX}]
+
+
+def test_task_problems_delete_and_rebind(api, monkeypatch):
+    """1.108.0 (AftertimeINFO/Aftertime--ENTERPRICE#4): a task of an agent that Bitrix24 no longer has - found, then fixed
+    by archiving its sessions («delete») or by binding them to another task («rebind»)."""
+    from app import secret_store
+    from app.plugins.builtin.devportal import backend as devportal
+    from app.plugins.records import RecordStore
+
+    alive = {2, 3}  # Bitrix24 has the tasks 2 and 3; 1 and 4 are deleted
+
+    class FakeB24:
+        portal = "https://b24.test"
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def call(self, method, params=None):
+            if method == "tasks.task.list":
+                return {"result": {"tasks": [{"id": str(item)} for item in params["filter"]["ID"] if item in alive]}}
+            if method == "tasks.task.get":
+                task_id = params["taskId"]
+                return {"result": {"task": {"id": task_id, "title": f"Задача {task_id}", "description": "опис", "responsibleId": 9}
+                                   if task_id in alive else {}}}
+            return {"result": {}}  # hooks of a new session (stages) - nothing to do here
+
+    monkeypatch.setattr(devportal, "B24Client", FakeB24)
+    real_get = secret_store.get
+    monkeypatch.setattr(secret_store, "get", lambda db, key, *a, **k: "https://b24.test/rest/1/x/" if key == "plugin.devportal.webhook" else real_get(db, key, *a, **k))
+    client, db = api
+    base = "/api/v1/plugins/agents"
+    one = client.post(f"{base}/sessions", json={"prompt": "A", "contour": "dev", "task_id": 2, "title": "A"}).json()
+    lost = client.post(f"{base}/sessions", json={"prompt": "B", "contour": "dev", "task_id": 2, "title": "B"}).json()
+    other = client.post(f"{base}/sessions", json={"prompt": "C", "contour": "dev", "task_id": 3, "title": "C"}).json()
+    from app.plugins.builtin.agents.models import AgentSession
+    for item, task in ((one, 1), (lost, 4)):  # bound earlier to tasks deleted since
+        db.get(AgentSession, item["id"]).task_id = task
+    db.commit()
+    RecordStore(db, "devportal", "tasks").put("bitrix24:1", {"id": 1, "name": "A"})
+
+    found = client.get(f"{base}/task-problems?refresh=true").json()
+    assert [item["task_id"] for item in found["items"]] == [1, 4] and found["items"][0]["sessions"][0]["id"] == one["id"]
+    assert client.post(f"{base}/task-problems/3/resolve", json={"action": "delete"}).status_code == 409  # task 3 exists
+    assert client.post(f"{base}/task-problems/4/resolve", json={"action": "rebind", "target": 1}).status_code == 422  # 1 is gone
+
+    assert client.post(f"{base}/task-problems/1/resolve", json={"action": "delete"}).json()["sessions"] == [one["id"]]
+    assert db.get(AgentSession, one["id"]).archived and RecordStore(db, "devportal", "tasks").get("bitrix24:1").archived
+    moved = client.post(f"{base}/task-problems/4/resolve", json={"action": "rebind", "target": 3}).json()
+    assert moved["target"] == 3
+    row = db.get(AgentSession, lost["id"])
+    assert row.task_id == 3 and not row.archived and row.task_url.endswith("/tasks/task/view/3/")
+    assert client.get(f"{base}/task-problems?refresh=true").json()["items"] == []
+    assert other["task_id"] == 3

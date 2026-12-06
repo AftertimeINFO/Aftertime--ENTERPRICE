@@ -538,6 +538,92 @@ def router(ctx: Any) -> APIRouter:
                 "description": description[:8000],
                 "url": f"{b24.portal}/company/personal/user/{responsible}/tasks/task/view/{task_id}/"}
 
+    # ---------------------------------------------------------- 0.20.0 (Aftertime 1.108.0, AftertimeINFO/Aftertime--ENTERPRICE#4):
+    # tasks of the agents that the task manager no longer has (deleted in Bitrix24) - shown in the column «і» of «Задачі»
+
+    def existing_tasks(db: Session, ids: list[int]) -> set[int]:
+        """The ids of these tasks that Bitrix24 still gives to the webhook (deleted or hidden ones are absent);
+        B24Error / HTTPException 409 when Bitrix24 cannot answer - then nothing is called missing."""
+        webhook = secret_store.get(db, "plugin.devportal.webhook")
+        if not webhook:
+            raise HTTPException(409, "Вебхук плагіна «Задачі Bitrix24» не задано")
+        from app.plugins.builtin.devportal.backend import B24Client, B24Error
+
+        found: set[int] = set()
+        try:
+            b24 = B24Client(webhook, timeout=15)
+            for index in range(0, len(ids), 50):
+                part = ids[index:index + 50]
+                payload = b24.call("tasks.task.list", {"filter": {"ID": part}, "select": ["ID"], "start": 0})
+                found.update(int(str(task.get("id"))) for task in (payload.get("result") or {}).get("tasks") or []
+                             if str(task.get("id") or "").isdigit())
+        except B24Error as error:
+            raise HTTPException(502, str(error)) from None
+        return found
+
+    problems_cache: dict[str, Any] = {"at": None, "data": None}
+
+    @api.get("/task-problems")
+    def task_problems(refresh: bool = False, db: Session = Depends(get_db)) -> dict[str, Any]:
+        """The tasks of the active agent sessions that Bitrix24 does not have: each with its sessions and the problem."""
+        now = _now()
+        if not refresh and problems_cache["at"] and now - problems_cache["at"] < timedelta(seconds=60):
+            return problems_cache["data"]
+        rows = db.scalars(select(AgentSession).where(AgentSession.archived.is_(False), AgentSession.task_id.is_not(None))
+                          .order_by(AgentSession.updated_at.desc())).all()
+        ids = sorted({int(row.task_id) for row in rows})
+        try:
+            present = existing_tasks(db, ids) if ids else set()
+        except HTTPException as error:
+            return {"checked_at": now.isoformat(), "problem": str(error.detail), "items": []}
+        items = []
+        for task_id in [item for item in ids if item not in present]:
+            own = [row for row in rows if int(row.task_id) == task_id]
+            items.append({"task_id": task_id, "title": own[0].title, "url": own[0].task_url or "", "kind": "missing",
+                          "problem": f"Задачі {task_id} немає в Bitrix24 (видалено або вебхук не має доступу), а агент до неї прив'язаний",
+                          "sessions": [{"id": row.id, "title": row.title, "status": row.status} for row in own]})
+        data = {"checked_at": now.isoformat(), "problem": "", "items": items}
+        problems_cache.update(at=now, data=data)
+        return data
+
+    @api.post("/task-problems/{task_id}/resolve")
+    def resolve_task_problem(task_id: int, body: dict[str, Any], db: Session = Depends(get_db)) -> dict[str, Any]:
+        """«delete» - the sessions of the missing task go to the archive (it can be undone: «Архів» → back) and the task
+        kept by «Задачі Bitrix24» is archived; «rebind» - the sessions are bound to the task ``target`` (it must exist in
+        Bitrix24), then the missing task is archived the same way. Only a task that Bitrix24 really does not have."""
+        action = str(body.get("action") or "")
+        if action not in ("delete", "rebind"):
+            raise HTTPException(422, "action: delete або rebind")
+        rows = db.scalars(select(AgentSession).where(AgentSession.archived.is_(False), AgentSession.task_id == task_id)).all()
+        if task_id in existing_tasks(db, [task_id]):
+            raise HTTPException(409, f"Задача {task_id} є в Bitrix24: виправляти нічого")
+        target = 0
+        if action == "rebind":
+            target = int(body["target"]) if str(body.get("target") or "").isdigit() else 0
+            if not target or target == task_id:
+                raise HTTPException(422, "Вкажіть номер іншої задачі")
+            task = read_task(db, target)
+            if task.get("error") or target not in existing_tasks(db, [target]):
+                raise HTTPException(422, f"Задачу {target} не прочитано з Bitrix24: {task.get('error') or 'її немає'}")
+            for row in rows:
+                add_event(db, row, "notice", {"text": f"Задачі #{task_id} немає в Bitrix24: агента прив'язано до задачі #{target} «{task.get('title') or ''}»"})
+                row.task_id, row.task_url = target, task.get("url")
+                if not row.context and task.get("description"):
+                    row.context = task["description"]
+        else:
+            for row in rows:
+                add_event(db, row, "notice", {"text": f"Задачі #{task_id} немає в Bitrix24: сесію перенесено в архів (повернути - «Архів»)"})
+                row.archived = True
+        db.commit()
+        from app.plugins.records import RecordStore
+
+        stored = RecordStore(db, "devportal", "tasks")
+        for key in [f"bitrix24:{task_id}"]:
+            if stored.get(key) is not None:
+                stored.archive(key, author="person")
+        problems_cache.update(at=None, data=None)
+        return {"ok": True, "action": action, "task_id": task_id, "target": target or None, "sessions": [row.id for row in rows]}
+
     # ---------------------------------------------------------- for the interface
 
     @api.get("/contours")

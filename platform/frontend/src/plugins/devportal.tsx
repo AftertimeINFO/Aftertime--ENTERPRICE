@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Row } from "../api";
 import { agentMark, agentMarkTitle, bbText, blinks, sessionsByTask, type AgentMark } from "./devTasks";
 import { hours, pluginGet, pluginSend, type PluginViewProps } from "./pluginApi";
@@ -183,6 +183,79 @@ const passes = (task: Row, key: ColumnKey, value: string, now: number): boolean 
   }
 };
 
+/** 1.108.0 (AftertimeINFO/Aftertime--ENTERPRICE#4): the column «і» - the problem of a task (now: the task of an agent that
+ * Bitrix24 no longer has); a click opens the ways to fix it: delete the task (its agents go to the archive) or bind the
+ * agents to another task and delete this one. */
+function TaskIssue({ task, problem, others, onFixed, onError }: {
+  task: Row; problem: Row; others: Row[]; onFixed: () => void; onError: (message: string) => void;
+}) {
+  const [open, setOpen] = useState(false), [mode, setMode] = useState<"" | "rebind">(""), [target, setTarget] = useState(""), [busy, setBusy] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: Event) => { if (!box.current?.contains(event.target as Node)) setOpen(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", key); };
+  }, [open]);
+  const sessions: Row[] = problem.sessions || [];
+  const agentsText = sessions.map((item) => `«${item.title}»`).join(", ") || "немає";
+  const resolve = (body: Row) => {
+    setBusy(true);
+    pluginSend("agents")(`/task-problems/${task.id}/resolve`, body)
+      .then(() => { setOpen(false); onFixed(); })
+      .catch((error) => onError(String((error as Error)?.message || error)))
+      .finally(() => setBusy(false));
+  };
+  const remove = () => {
+    if (!window.confirm(`Видалити задачу #${task.id} з Aftertime?\n\nАгентів (${agentsText}) буде перенесено в архів - їх можна повернути з «Архіву». У Bitrix24 нічого не змінюється.`)) return;
+    resolve({ action: "delete" });
+  };
+  const rebind = () => {
+    const number = target.trim();
+    if (!/^\d+$/.test(number)) { onError("Вкажіть номер задачі, до якої прив'язати агента"); return; }
+    if (!window.confirm(`Прив'язати агентів (${agentsText}) до задачі #${number} і видалити задачу #${task.id} з Aftertime?`)) return;
+    resolve({ action: "rebind", target: Number(number) });
+  };
+  return <span className="task-issue" ref={box} onClick={(event) => event.stopPropagation()}>
+    <button type="button" className="task-issue-btn" title={`${problem.problem} - клік: як виправити`} aria-label={`Помилка задачі ${task.id}: ${problem.problem}`}
+      aria-expanded={open} onClick={() => { setOpen(!open); setMode(""); }}>!</button>
+    {open && <div className="task-issue-pop" role="dialog" aria-label={`Виправлення задачі ${task.id}`}>
+      <p className="task-issue-text">{problem.problem}.</p>
+      <p className="plugin-note">Агенти: {agentsText}</p>
+      {mode !== "rebind" ? <div className="task-issue-actions">
+        <button type="button" disabled={busy} onClick={remove} title="Задача зникне зі списку; агенти - в архів (повернути можна)">Видалити задачу</button>
+        <button type="button" disabled={busy} onClick={() => setMode("rebind")} title="Агент продовжить роботу в іншій задачі; ця задача зникне зі списку">Прив'язати до іншої задачі і видалити</button>
+      </div> : <div className="task-issue-actions">
+        <select aria-label="Задача, до якої прив'язати агента" value={others.some((item) => String(item.id) === target) ? target : ""}
+          onChange={(event) => setTarget(event.target.value)}>
+          <option value="">— задача зі списку —</option>
+          {others.map((item) => <option key={item.id} value={String(item.id)}>#{item.id} {item.name}</option>)}
+        </select>
+        <input inputMode="numeric" placeholder="або № задачі" aria-label="Номер задачі" value={target} onChange={(event) => setTarget(event.target.value.replace(/\D/g, ""))} />
+        <button type="button" className="primary" disabled={busy || !target} onClick={rebind}>{busy ? "…" : "Прив'язати і видалити"}</button>
+        <button type="button" disabled={busy} onClick={() => setMode("")}>Назад</button>
+      </div>}
+    </div>}
+  </span>;
+}
+
+/** 1.108.0: the problems of the tasks of the agents (plugin «Агенти ШІ»), read every minute. */
+function useTaskProblems(enabled: boolean, refresh: number): { items: Map<number, Row>; reload: () => void } {
+  const [items, setItems] = useState<Map<number, Row>>(new Map()), [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const pull = (fresh: boolean) => pluginGet("agents")<Row>(`/task-problems${fresh ? "?refresh=true" : ""}`)
+      .then((row) => { if (alive && row) setItems(new Map(((row.items || []) as Row[]).map((item) => [Number(item.task_id), item]))); }).catch(() => undefined);
+    pull(Boolean(refresh || tick));
+    const timer = window.setInterval(() => pull(false), 60000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [enabled, refresh, tick]);
+  return { items, reload: () => setTick(Date.now()) };
+}
+
 /** 0.20.0: a stage or a status in its color (set in «Налаштування → Плагіни → Задачі Bitrix24 → Кольори»). */
 function Chip({ text, color }: { text?: string; color?: string }) {
   if (!text) return <span className="muted">—</span>;
@@ -209,9 +282,13 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
   const load = useCallback(() => get<Row>(`/tasks?scope=${scope}${refresh ? "&refresh=true" : ""}`), [get, scope, refresh]);
   const { data, busy, problem } = useLoad(load, onError);
   const agents = useAgentSessions(Boolean(openPlugin));
+  const problems = useTaskProblems(Boolean(openPlugin), refresh);
   const [changed, setChanged] = useState<Record<string, Row>>({});
   useEffect(() => { setChanged({}); }, [data]);
   const tasks: Row[] = useMemo(() => (data?.tasks || []).map((task: Row) => changed[task.id] ? { ...task, ...changed[task.id] } : task), [data, changed]);
+  // 1.108.0: a task of an agent that Bitrix24 no longer has is not in the list - it is shown in a group of its own on top
+  const missing: Row[] = useMemo(() => [...problems.items.values()].filter((item) => !tasks.some((task) => Number(task.id) === Number(item.task_id)))
+    .map((item) => ({ id: Number(item.task_id), name: item.title, title: item.title, url: item.url, open: true, missing: true })), [problems.items, tasks]);
   const colorOf = useMemo(() => {
     const stageColors = new Map<string, string>(((data?.colors?.stages || []) as Row[]).map((item) => [item.title, item.color]));
     const statusColors = new Map<string, string>(((data?.colors?.statuses || []) as Row[]).map((item) => [String(item.key), item.color]));
@@ -275,7 +352,7 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
   };
   const head = (withFilters: boolean) => <thead>
     <tr>{openPlugin && <th className="agent-col" title="Агент задачі" />}
-      {COLUMNS.map((column) => <th key={column.key} className={`sortable ${column.wide ? "wide" : ""} ${view.sort === column.key ? "sorted" : ""} ${view.filters[column.key] ? "filtered" : ""}`}
+      {COLUMNS.map((column) => <Fragment key={column.key}>{column.key === "name" && <th className="issue-col" title="Помилки задачі: клік по «!» у рядку - як виправити">і</th>}<th className={`sortable ${column.wide ? "wide" : ""} ${view.sort === column.key ? "sorted" : ""} ${view.filters[column.key] ? "filtered" : ""}`}
         aria-sort={view.sort === column.key ? (view.desc ? "descending" : "ascending") : "none"}>
         <button type="button" onClick={() => sortBy(column.key)} title="Сортувати (ще раз - навпаки, утретє - як було)">
           {column.title}<i aria-hidden="true">{view.sort === column.key ? (view.desc ? "▼" : "▲") : "↕"}</i></button>
@@ -286,8 +363,16 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
         {withFilters && view.filters[column.key] && <button type="button" className="dev-filter-clear" title="Прибрати фільтр" aria-label="Прибрати фільтр"
           onClick={(event) => { event.stopPropagation(); filterBy(column.key, ""); }}>✕</button>}
         {withFilters && openFilter === column.key && <div className="dev-filter-pop" onClick={(event) => event.stopPropagation()}>{filterControl(column.key)}</div>}
-      </th>)}</tr>
+      </th></Fragment>)}</tr>
   </thead>;
+  const columnCount = (openPlugin ? 1 : 0) + 1 + COLUMNS.length; // the agent, «і», the columns
+  const issueCell = (task: Row) => {
+    const problem = problems.items.get(Number(task.id));
+    return <td className="issue-col">{problem
+      ? <TaskIssue task={task} problem={problem} others={tasks.filter((item) => Number(item.id) !== Number(task.id))} onError={onError}
+          onFixed={() => { problems.reload(); setRefresh(Date.now()); }} />
+      : null}</td>;
+  };
   return <PersonCardHost><div className={`plugin-view dev-tasks ${current ? "split" : ""}`}>
     <div className="dev-tasks-list">
       <div className="plugin-toolbar">
@@ -308,15 +393,28 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
       <NotConfigured problem={problem} openSettings={openSettings} />
       {data?.stale && <p className="plugin-problem"><b>{source} недоступний</b><span>{data.problem} · показано задачі, збережені в Aftertime {data.fetched_at ? new Date(data.fetched_at).toLocaleString("uk-UA") : ""}</span></p>}
       {data && <p className="plugin-note">Задачі зберігаються в Aftertime · модуль інтеграції: {source} · синхронізовано {data.fetched_at ? new Date(data.fetched_at).toLocaleTimeString("uk-UA") : "—"} · показано {shown.length} з {tasks.length} · клік по рядку - картка задачі, по виконавцю - картка людини</p>}
-      {groups.map((key, index) => <section className="dev-group" key={key}>
-        <h3 className={`type-${key}`} style={typeStyle(key)}>{types[key] || key} <em>{shown.filter((task) => task.type === key).length}</em></h3>
-        <table className="dev-table">
-          {head(index === 0)}
-          <tbody>{shown.filter((task) => task.type === key).map((task) => <tr key={task.id}
+      {/* 1.108.1: one table for all the groups - the columns keep their width from group to group; a group is a compact
+          row of its own inside the table (the title, the count), the head of the columns is one, on top */}
+      {(missing.length > 0 || groups.length > 0) && <table className="dev-table dev-table-grouped">
+        {head(true)}
+        {missing.length > 0 && <tbody className="dev-group-body">
+          <tr className="dev-group-row type-problems"><th colSpan={columnCount}>Потребують виправлення <em>{missing.length}</em></th></tr>
+          {missing.map((task) => <tr key={task.id} className="missing">
+            {openPlugin && <td className="agent-col">{agentButton(task)}</td>}
+            <td className="task-no"><span>{task.id}</span></td>
+            {issueCell(task)}
+            <td title={task.title}>{task.name}</td>
+            <td colSpan={COLUMNS.length - 2} className="muted">немає в {source}</td>
+          </tr>)}
+        </tbody>}
+        {groups.map((key) => <tbody className="dev-group-body" key={key}>
+          <tr className={`dev-group-row type-${key}`} style={typeStyle(key)}><th colSpan={columnCount}>{types[key] || key} <em>{shown.filter((task) => task.type === key).length}</em></th></tr>
+          {shown.filter((task) => task.type === key).map((task) => <tr key={task.id}
             className={`${task.overdue ? "overdue" : ""} ${task.id === selected ? "selected" : ""} clickable`}
             onClick={() => setSelected(task.id === selected ? null : task.id)}>
             {openPlugin && <td className="agent-col">{agentButton(task)}</td>}
             <td className="task-no"><span>{task.id}</span><B24Link url={task.url} /></td>
+            {issueCell(task)}
             <td title={task.title}>{task.name}</td>
             <td><StagePicker task={task} color={colorOf.stage(task)} onMoved={(stage) => setChanged({ ...changed, [task.id]: { stage: stage.stage, stage_id: stage.stage_id } })} /></td>
             <td className="wide"><Chip text={task.status_title} color={colorOf.status(task)} /></td>
@@ -327,11 +425,11 @@ export function DevTasksView({ get, onError, openSettings, openPlugin, openTab }
                   <Avatar name={task.responsible || "?"} icon={task.responsible_icon} id={task.responsible_id} size={22} /><span>{task.responsible || task.responsible_id}</span>
                 </PersonLink>
               : "—"}</td>
-          </tr>)}</tbody>
-        </table>
-      </section>)}
+          </tr>)}
+        </tbody>)}
+      </table>}
       {data && !shown.length && <>
-        {tasks.length > 0 && <table className="dev-table">{head(true)}</table>}
+        {tasks.length > 0 && !missing.length && <table className="dev-table">{head(true)}</table>}
         <p className="plugin-note">Задач за цими умовами немає.</p>
       </>}
     </div>

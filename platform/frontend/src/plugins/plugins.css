@@ -924,3 +924,26 @@ button.task-chat-tick.pending:hover, button.task-chat-tick.pending:focus-visible
 .task-action-error { color: #ffb3ab; font-size: 12px; } .task-action-error.inline { margin-left: 6px; cursor: pointer; }
 .task-complete { padding: 2px 10px; border: 1px solid #43d17a88; border-radius: 4px; background: #43d17a14; color: #8ff0b4; font-size: 12px; cursor: pointer; }
 .task-complete:hover:not(:disabled) { background: #43d17a2e; color: #fff; }
+
+/* 1.108.0 (AftertimeINFO/Aftertime--ENTERPRICE#4): the column «і» - the problem of a task and the ways to fix it */
+.dev-table th.issue-col, .dev-table td.issue-col { width: 22px; padding-left: 2px; padding-right: 2px; text-align: center; }
+.task-issue { position: relative; display: inline-block; }
+.task-issue-btn { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid #ff7a6e; background: #ff7a6e26; color: #ff9a90; font-weight: 700; font-size: 12px; line-height: 16px; cursor: pointer; }
+.task-issue-btn:hover, .task-issue-btn[aria-expanded="true"] { background: #ff7a6e; color: #1a0d0b; }
+.task-issue-pop { position: absolute; z-index: 30; top: calc(100% + 4px); left: -4px; width: 340px; padding: 8px 10px; border: 1px solid #6b3a35; border-radius: 6px; background: #1d1311; box-shadow: 0 6px 20px #0008; text-align: left; font-weight: 400; white-space: normal; }
+.task-issue-text { margin: 0 0 4px; color: #ffb3ab; }
+.task-issue-pop .plugin-note { margin: 0 0 8px; }
+.task-issue-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-issue-actions select { flex: 1 1 100%; width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; }
+.task-issue-actions input { flex: 1 1 120px; min-width: 0; }
+.dev-group-problems h3.type-problems { color: #ff9a90; }
+.dev-table tr.missing td { opacity: .9; }
+
+/* 1.108.1: the groups of «Задачі» are rows of one table - the columns do not jump, a group takes one thin row */
+.dev-table-grouped tr.dev-group-row th { padding: 10px 8px 3px; border-bottom: 1px solid var(--line); color: var(--text, #e6f2ee); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
+.dev-table-grouped tr.dev-group-row th { box-shadow: inset 3px 0 0 var(--type, var(--muted)); padding-left: 10px; }
+.dev-table-grouped tr.dev-group-row th em { font-style: normal; color: var(--muted); font-weight: 400; margin-left: 4px; }
+.dev-table-grouped tbody.dev-group-body:first-of-type tr.dev-group-row th { padding-top: 6px; }
+.dev-table-grouped tr.dev-group-row.type-problems { --type: #ff7a6e; }
+.dev-table-grouped tr.dev-group-row.type-problems th { color: #ff9a90; }
+.dev-table-grouped td { padding-top: 4px; padding-bottom: 4px; }
